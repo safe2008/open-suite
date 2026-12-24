@@ -288,6 +288,21 @@ public class SuiteContext {
         return toolName == null ? null : heldToolStates.remove(toolName);
     }
 
+    /** What is held for tools that have not registered, by tool name, so saving the project keeps it. */
+    public Map<String, java.io.Serializable> heldToolStates() { return Map.copyOf(heldToolStates); }
+
+    /** Forget what is held: another project is being opened, and it belongs to the last one. */
+    public void clearHeldToolStates() { heldToolStates.clear(); }
+
+    private ProjectLock projectLock;
+
+    /** Hold the lock of the project now open, giving up the one held before; null gives up the last. */
+    public synchronized void holdProject(ProjectLock lock) {
+        ProjectLock before = projectLock;
+        projectLock = lock;
+        if (before != null) before.close();
+    }
+
     // ---- routing between tools ----
 
     /**

@@ -56,4 +56,4 @@ if command -v cygpath >/dev/null 2>&1; then PREFS="$(cygpath -m "$PREFS")"; fi
 # Temporary files the tests make go under the same folder, so a run leaves
 # nothing behind in the system's temporary folder.
 mkdir -p "$PREFS/tmp"
-java -Djava.io.tmpdir="$PREFS/tmp" -Dopensuite.fontSize=11 -Dopensuite.test.inMemorySettings=true -Djava.util.prefs.PreferencesFactory=opensuite.testkit.MemoryPreferences -cp "lib/*${S}build${S}build-tests" RunTests
+java -Djava.io.tmpdir="$PREFS/tmp" -Dopensuite.locks="$PREFS/locks" -Dopensuite.fontSize=11 -Dopensuite.test.inMemorySettings=true -Djava.util.prefs.PreferencesFactory=opensuite.testkit.MemoryPreferences -cp "lib/*${S}build${S}build-tests" RunTests

@@ -187,24 +187,30 @@ public final class StateIO {
                 }
                 return;
             }
-            File tmp = new File(file.getParentFile(), file.getName() + ".saving");
-            ProjectStore target = new ProjectStore(tmp.toPath(), 32L * 1024 * 1024);
-            try {
-                writeAllTo(ctx, target, o);
-                target.sync();
-            } finally {
-                try { target.close(); } catch (IOException ignore) {}
-            }
-            try {
-                java.nio.file.Files.move(tmp.toPath(), file.toPath(),
-                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                        java.nio.file.StandardCopyOption.ATOMIC_MOVE);
-            } catch (java.nio.file.AtomicMoveNotSupportedException e) {
-                java.nio.file.Files.move(tmp.toPath(), file.toPath(),
-                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-            } finally {
-                tmp.delete();
-            }
+            // Not over a project another Open Suite has open.
+            try (ProjectLock lock = ProjectLock.acquire(file)) { writeCopy(ctx, file, o); }
+        }
+    }
+
+    /** Write the project beside {@code file} and move it into place. */
+    private static void writeCopy(SuiteContext ctx, File file, SaveOptions o) throws IOException {
+        File tmp = new File(file.getParentFile(), file.getName() + ".saving");
+        ProjectStore target = new ProjectStore(tmp.toPath(), 32L * 1024 * 1024);
+        try {
+            writeAllTo(ctx, target, o);
+            target.sync();
+        } finally {
+            try { target.close(); } catch (IOException ignore) {}
+        }
+        try {
+            java.nio.file.Files.move(tmp.toPath(), file.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+        } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+            java.nio.file.Files.move(tmp.toPath(), file.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            tmp.delete();
         }
     }
 
@@ -232,6 +238,18 @@ public final class StateIO {
      * the project was chosen is migrated into the new file.
      */
     public static void bindNew(SuiteContext ctx, File file, SaveOptions options) throws IOException {
+        ProjectLock lock = ProjectLock.acquire(file);
+        boolean bound = false;
+        try {
+            bindHeld(ctx, file, options);
+            ctx.holdProject(lock);
+            bound = true;
+        } finally {
+            if (!bound) lock.close();
+        }
+    }
+
+    private static void bindHeld(SuiteContext ctx, File file, SaveOptions options) throws IOException {
         final SaveOptions o = options == null ? SaveOptions.fromSettings(ctx) : options;
         synchronized (SAVE_LOCK) {
             // The project the name already holds, if any, is put aside until the new
@@ -301,6 +319,9 @@ public final class StateIO {
         }
         oos.writeObject(issues);
         java.util.LinkedHashMap<String, java.io.Serializable> toolStates = new java.util.LinkedHashMap<>();
+        // A tool that is not here (an extension not loaded, every tool of the desktop when the project is open in
+        // the Web App) keeps what the file had for it.
+        toolStates.putAll(ctx.heldToolStates());
         for (opensuite.core.ToolModule t : ctx.tools()) {
             java.io.Serializable s = t.saveState();
             if (s != null) toolStates.put(t.name(), s);
@@ -337,6 +358,19 @@ public final class StateIO {
      * saved by an older build, the previous zip format.
      */
     public static int restore(SuiteContext ctx, File file) throws Exception {
+        ProjectLock lock = ProjectLock.acquire(file);
+        boolean opened = false;
+        try {
+            int n = restoreHeld(ctx, file);
+            ctx.holdProject(lock);
+            opened = true;
+            return n;
+        } finally {
+            if (!opened) lock.close();
+        }
+    }
+
+    private static int restoreHeld(SuiteContext ctx, File file) throws Exception {
         opening = file;
         installId(ctx.settings());
         if (ProjectStore.looksLikeStore(file)) return openV7(ctx, file);
@@ -753,6 +787,7 @@ public final class StateIO {
      * dropped.
      */
     private static void restoreToolStates(SuiteContext ctx, java.util.Map<String, java.io.Serializable> toolStates) {
+        ctx.clearHeldToolStates();
         if (toolStates == null) return;
         java.util.Map<String, ToolModule> byName = new java.util.HashMap<>();
         for (ToolModule t : ctx.tools()) byName.putIfAbsent(t.name(), t);

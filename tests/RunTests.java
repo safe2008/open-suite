@@ -379,6 +379,7 @@ public final class RunTests {
         new opensuite.extensions.ScriptRuntimeTest().run();
         new opensuite.extensions.ScanCheckTabTest().run();
         new opensuite.ui.StartupDialogOpenTest().run();
+        new opensuite.core.ProjectLockTest().run();
 
         return Harness.report();
     }
