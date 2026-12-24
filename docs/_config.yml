@@ -21,3 +21,4 @@ include:
   - assets
 exclude:
   - README.md
+  - adr
