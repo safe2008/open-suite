@@ -600,7 +600,7 @@ public class IntruderTool implements ToolModule {
             if (!sets.get(perPosition ? 0 : k).isChain()) originals.putAll(sets.get(perPosition ? 0 : k).originals(k < base.size() ? base.get(k) : ""));
         grep.setOriginals(originals);
         String text = positions.markedText();
-        final String marked = target.updateHostHeader() ? withHost(text, svc) : text;
+        final String marked = target.updateHostHeader() ? AttackEngine.withHost(text, svc) : text;
         final AttackEngine.Options engineOptions = options.engineOptions();
         final boolean follow = options.followRedirects();
         final int threads = tab.threads();
@@ -631,27 +631,6 @@ public class IntruderTool implements ToolModule {
         }, "intruder-http2-default");
         ask.setDaemon(true);
         ask.start();
-    }
-
-    /**
-     * Rewrite the request's Host header so it names the target, which is what
-     * "Update Host header to match target" asks for. A request with no Host
-     * header gains one after the start line.
-     */
-    static String withHost(String marked, HttpService svc) {
-        String host = svc.host() + (svc.defaultPort() ? "" : ":" + svc.port());
-        String[] lines = marked.split("\r?\n", -1);
-        for (int i = 1; i < lines.length; i++) {
-            if (lines[i].isEmpty()) break;                     // end of the headers
-            if (lines[i].regionMatches(true, 0, "Host:", 0, 5)) {
-                lines[i] = "Host: " + host;
-                return String.join("\r\n", lines);
-            }
-        }
-        if (lines.length < 2) return marked;
-        StringBuilder sb = new StringBuilder(lines[0]).append("\r\nHost: ").append(host);
-        for (int i = 1; i < lines.length; i++) sb.append("\r\n").append(lines[i]);
-        return sb.toString();
     }
 
     /** The original text between each marker pair, for transforming payloads. */

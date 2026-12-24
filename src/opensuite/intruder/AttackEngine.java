@@ -15,12 +15,12 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Runs one Intruder attack on a bounded thread pool. It expands the payload
  * sets into request combinations according to the attack type, substitutes
  * them into the marked request, sends each, records the exchange into history
- * and feeds the result to the {@link ResultsWindow}.
+ * and feeds the result to its {@link AttackResults}.
  */
 public class AttackEngine {
 
     /** Upper bound on the number of requests a single attack will issue. */
-    static final int MAX_REQUESTS = 50_000;
+    public static final int MAX_REQUESTS = 50_000;
 
     /** Most combinations of a cluster bomb looked at while making the list of requests, including those left out. */
     static final long MAX_COMBINATIONS_WALKED = 5_000_000L;
@@ -36,7 +36,7 @@ public class AttackEngine {
     private final boolean followRedirects;
     private final long throttleMs;
     private final HttpMode mode;
-    private final ResultsWindow window;
+    private final AttackResults window;
 
     private final Options opts;
 
@@ -87,7 +87,7 @@ public class AttackEngine {
     public AttackEngine(SuiteContext ctx, HttpService svc, String markedText, AttackType type,
                         int positions, List<List<String>> payloadsPerSet, ResponseGrep grep,
                         int threads, boolean followRedirects, long throttleMs, HttpMode mode,
-                        ResultsWindow window) {
+                        AttackResults window) {
         this(ctx, svc, markedText, type, positions, payloadsPerSet, grep, threads,
                 followRedirects, throttleMs, mode, window, new Options());
     }
@@ -95,7 +95,7 @@ public class AttackEngine {
     public AttackEngine(SuiteContext ctx, HttpService svc, String markedText, AttackType type,
                         int positions, List<List<String>> payloadsPerSet, ResponseGrep grep,
                         int threads, boolean followRedirects, long throttleMs, HttpMode mode,
-                        ResultsWindow window, Options opts) {
+                        AttackResults window, Options opts) {
         this.ctx = ctx;
         this.svc = svc;
         this.markedText = markedText;
@@ -128,6 +128,12 @@ public class AttackEngine {
     public void setCopies(int[] copiesFrom) { this.copies = copiesFrom; }
 
     private int[] copies;
+
+    /** What is at each end of a position in the marked text. */
+    private char mark = PositionsPanel.MARK;
+
+    /** Use another mark than the usual one, for a request that may have that character of its own. */
+    public void setMark(char c) { mark = c; }
 
     private boolean copies(int p) { return copies != null && p < copies.length && copies[p] >= 0; }
 
@@ -294,7 +300,7 @@ public class AttackEngine {
         if (stopped) return null;
         if (throttleMs > 0) { try { Thread.sleep(throttleMs); } catch (InterruptedException e) { Thread.currentThread().interrupt(); return null; } }
 
-        String substituted = substitute(markedText, combo.values());
+        String substituted = substitute(markedText, combo.values(), mark);
         HttpMessage req = new HttpMessage(Bytes.bytes(substituted));
         boolean keep = opts.keepAlive != null ? opts.keepAlive : HttpClient.defaultKeepAlive;
         if (opts.setConnectionHeader) req.setHeader("Connection", keep ? "keep-alive" : "close");
@@ -461,14 +467,37 @@ public class AttackEngine {
         return p < payloadsPerSet.size() ? payloadsPerSet.get(p) : List.of();
     }
 
+    /**
+     * Rewrite the request's Host header so it names the target, which is what
+     * "Update Host header to match target" asks for. A request with no Host
+     * header gains one after the start line.
+     */
+    public static String withHost(String marked, HttpService svc) {
+        String host = svc.host() + (svc.defaultPort() ? "" : ":" + svc.port());
+        String[] lines = marked.split("\r?\n", -1);
+        for (int i = 1; i < lines.length; i++) {
+            if (lines[i].isEmpty()) break;                     // end of the headers
+            if (lines[i].regionMatches(true, 0, "Host:", 0, 5)) {
+                lines[i] = "Host: " + host;
+                return String.join("\r\n", lines);
+            }
+        }
+        if (lines.length < 2) return marked;
+        StringBuilder sb = new StringBuilder(lines[0]).append("\r\nHost: ").append(host);
+        for (int i = 1; i < lines.length; i++) sb.append("\r\n").append(lines[i]);
+        return sb.toString();
+    }
+
     /** Replace each {@code §…§} region with its payload, dropping all markers. */
-    static String substitute(String marked, String[] values) {
+    static String substitute(String marked, String[] values) { return substitute(marked, values, PositionsPanel.MARK); }
+
+    private static String substitute(String marked, String[] values, char mark) {
         StringBuilder out = new StringBuilder(marked.length());
         int pos = 0, i = 0;
         while (i < marked.length()) {
             char c = marked.charAt(i);
-            if (c == PositionsPanel.MARK) {
-                int end = marked.indexOf(PositionsPanel.MARK, i + 1);
+            if (c == mark) {
+                int end = marked.indexOf(mark, i + 1);
                 if (end < 0) { out.append(marked, i + 1, marked.length()); break; }
                 String base = marked.substring(i + 1, end);
                 String v = (pos < values.length && values[pos] != null) ? values[pos] : base;

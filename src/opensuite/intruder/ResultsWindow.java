@@ -17,7 +17,7 @@ import java.util.List;
  * table of exchanges, request and response viewers, a status line and a
  * progress bar. There is one window per attack.
  */
-public class ResultsWindow extends JFrame {
+public class ResultsWindow extends JFrame implements AttackResults {
 
     /** One row of attack output. */
     public record Result(int number, String payload, HttpService svc, HttpMessage request,
