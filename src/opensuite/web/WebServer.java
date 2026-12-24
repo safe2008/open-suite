@@ -55,10 +55,11 @@ import java.util.regex.Pattern;
  * POST /api/intercept/all/forward      every held message, and /drop
  * GET /api/repeater                    Repeater's tabs
  * GET /api/repeater/{id}/request       a tab's bytes, and /response; the first megabyte unless full=1
+ * POST /api/repeater/groups?name=&amp;collapsed=  fold a group of tabs away, or open it
  * POST /api/repeater?from=             a new tab, on an item of the history or blank; gives its id
  * POST /api/repeater/{id}/request?revision=   replace the request with the body, if it is still that revision
- * POST /api/repeater/{id}/send?mode=   send it over HTTP/1 or 2; also /cancel, /close, /title?title= and
- *                                      /target?host=&amp;port=&amp;secure=
+ * POST /api/repeater/{id}/send?mode=   send it over HTTP/1 or 2; also /cancel, /close, /title?title=, /back and
+ *                                      /forward through its sends, /group?name= and /target?host=&amp;port=&amp;secure=
  * GET /api/sitemap?open=&amp;inScope=      the tree, with the nodes whose ids are listed opened
  * GET /api/sitemap/{id}/items          the addresses at or below a node, and /issues; POST /api/sitemap/{id}/scope?in=
  * GET /api/scope                       its rules; POST /api/scope/{include|exclude}/{add|remove|enable|disable}?rule=
@@ -284,6 +285,11 @@ public final class WebServer implements AutoCloseable {
         }
         if (path.startsWith("/api/organizer")) { organize(ex, path, query); return; }
         if (rule.matches()) { changeTarget(ex, target.changeScope(rule.group(1), rule.group(2), query)); return; }
+        if (path.equals("/api/repeater/groups")) {
+            if (repeater.collapse(query)) send(ex, 200, JSON, bytes("{}"));
+            else error(ex, 409, "This group has no tabs any more.");
+            return;
+        }
         if (path.equals("/api/repeater")) { newTab(ex, query.get("from")); return; }
         if (tab.matches()) { tab(ex, Long.parseLong(tab.group(1)), tab.group(2), query); return; }
         if (path.equals("/api/intercept")) {

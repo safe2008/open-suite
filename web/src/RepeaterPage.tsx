@@ -2,10 +2,12 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 're
 import {
   ApiError,
   changeRepeaterTab,
+  collapseGroup,
   getRepeaterMessage,
   saveRepeaterRequest,
   type Repeater,
   type RepeaterTab,
+  type TabGroup,
 } from './api'
 import { retype, toBytes, toEditable, type Editable } from './edit'
 import { useAction } from './live'
@@ -21,18 +23,31 @@ interface Props {
 }
 
 export function RepeaterPage({ repeater, selected, onSelect, onNew }: Props) {
-  const { tabs, webSocketTabs } = repeater
+  const { tabs, webSocketTabs, groups } = repeater
+  const [failure, act] = useAction()
   const [modes, setModes] = useState<Record<number, string>>({})
   const current = tabs.find((t) => t.id === selected) ?? tabs.at(-1)
 
   return (
     <>
       <div className="tabs" role="group" aria-label="Repeater tabs">
-        {tabs.map((t) => (
-          <button type="button" key={t.id} aria-pressed={t.id === current?.id} title={address(t)} onClick={() => onSelect(t.id)}>
-            {t.title}
-          </button>
-        ))}
+        {strip(tabs, groups).map(({ group, tabs: some }) => {
+          const buttons = some.map((t) => (
+            <button type="button" key={t.id} aria-pressed={t.id === current?.id} title={address(t)} onClick={() => onSelect(t.id)}>
+              {t.title}
+            </button>
+          ))
+          if (!group) return buttons
+          const { name, color, collapsed } = group
+          return (
+            <span className="group" key={name} role="group" aria-label={`Group ${name}`} style={{ borderColor: color }}>
+              <button type="button" className="fold" aria-expanded={!collapsed} onClick={() => act(collapseGroup(name, !collapsed))}>
+                {collapsed ? '▸' : '▾'} {name} {collapsed && <small className="quiet">{some.length}</small>}
+              </button>
+              {!collapsed && buttons}
+            </span>
+          )
+        })}
         <button type="button" onClick={onNew}>
           New tab
         </button>
@@ -42,10 +57,16 @@ export function RepeaterPage({ repeater, selected, onSelect, onNew }: Props) {
           </span>
         )}
       </div>
+      {failure && (
+        <p className="note" role="alert">
+          {failure}
+        </p>
+      )}
       {current ? (
         <TabPane
           key={current.id}
           tab={current}
+          groups={groups}
           mode={modes[current.id] ?? '1'}
           onMode={(mode) => setModes((now) => ({ ...now, [current.id]: mode }))}
         />
@@ -56,6 +77,16 @@ export function RepeaterPage({ repeater, selected, onSelect, onNew }: Props) {
       )}
     </>
   )
+}
+
+/** The tabs in order, with those of a group together where the first of them is. */
+function strip(tabs: RepeaterTab[], groups: TabGroup[]): { group?: TabGroup; tabs: RepeaterTab[] }[] {
+  return tabs.flatMap((t, i) => {
+    const group = groups.find((g) => g.name === t.group)
+    if (!group) return [{ tabs: [t] }]
+    if (tabs.findIndex((o) => o.group === t.group) !== i) return []
+    return [{ group, tabs: tabs.filter((o) => o.group === t.group) }]
+  })
 }
 
 function address({ secure, host, port }: RepeaterTab): string {
@@ -75,11 +106,12 @@ function parseAddress(text: string): Record<string, string> {
 
 interface PaneProps {
   tab: RepeaterTab
+  groups: TabGroup[]
   mode: string
   onMode: (mode: string) => void
 }
 
-function TabPane({ tab, mode, onMode }: PaneProps) {
+function TabPane({ tab, groups, mode, onMode }: PaneProps) {
   const [failure, act] = useAction()
   const request = useRequest(tab)
   const { id, answers } = tab
@@ -92,6 +124,10 @@ function TabPane({ tab, mode, onMode }: PaneProps) {
   const send = async () => {
     await request.save()
     await changeRepeaterTab(id, 'send', { mode })
+  }
+  const step = async (way: 'back' | 'forward') => {
+    await request.save()
+    await changeRepeaterTab(id, way)
   }
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey) || tab.sending) return
@@ -111,6 +147,18 @@ function TabPane({ tab, mode, onMode }: PaneProps) {
             Send
           </button>
         )}
+        <button type="button" aria-label="Previous send" title="Previous send" disabled={tab.sending || !(tab.send > 1 || (tab.send > 0 && tab.edited))} onClick={() => act(step('back'))}>
+          ‹
+        </button>
+        <button type="button" aria-label="Next send" title="Next send" disabled={tab.sending || tab.send >= tab.sends} onClick={() => act(step('forward'))}>
+          ›
+        </button>
+        {tab.sends > 0 && (
+          <span className="quiet" aria-label="Send shown">
+            {tab.send} of {tab.sends}
+            {tab.edited && ', edited'}
+          </span>
+        )}
         <CommitInput
           className="target"
           label="Target"
@@ -126,6 +174,12 @@ function TabPane({ tab, mode, onMode }: PaneProps) {
           {!tab.sending && tab.millis >= 0 && ` | ${tab.length.toLocaleString()} bytes | ${tab.millis.toLocaleString()} ms`}
         </span>
         <span className="grow" />
+        <CommitInput className="name" label="Group" placeholder="No group" list="repeater-groups" value={tab.group} onCommit={(name) => act(changeRepeaterTab(id, 'group', { name }))} />
+        <datalist id="repeater-groups">
+          {groups.map((g) => (
+            <option key={g.name}>{g.name}</option>
+          ))}
+        </datalist>
         <CommitInput className="name" label="Tab name" value={tab.title} onCommit={(title) => act(changeRepeaterTab(id, 'title', { title }))} />
         <button type="button" onClick={() => act(changeRepeaterTab(id, 'close'))}>
           Close tab
@@ -160,8 +214,18 @@ function TabPane({ tab, mode, onMode }: PaneProps) {
   )
 }
 
+interface CommitInputProps {
+  label: string
+  value: string
+  className: string
+  placeholder?: string
+  /** The id of what to suggest. */
+  list?: string
+  onCommit: (text: string) => void
+}
+
 /** A text box that says what was typed when it is left or Enter is pressed. */
-function CommitInput({ label, value, className, onCommit }: { label: string; value: string; className: string; onCommit: (text: string) => void }) {
+function CommitInput({ label, value, className, placeholder, list, onCommit }: CommitInputProps) {
   const [draft, setDraft] = useState<string | null>(null)
   const commit = () => {
     if (draft !== null && draft.trim() !== value) onCommit(draft.trim())
@@ -172,6 +236,8 @@ function CommitInput({ label, value, className, onCommit }: { label: string; val
       type="text"
       className={className}
       aria-label={label}
+      placeholder={placeholder}
+      list={list}
       spellCheck={false}
       value={draft ?? value}
       onChange={(e) => setDraft(e.target.value)}

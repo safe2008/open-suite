@@ -22,7 +22,7 @@ import { TargetPage } from './TargetPage'
 import { TOOLS, usePlace, viewOf, viewsOf } from './tools'
 
 const NOTHING_HELD: Intercept = { enabled: false, requests: true, responses: false, held: [] }
-const NO_TABS: Repeater = { tabs: [], webSocketTabs: 0 }
+const NO_TABS: Repeater = { tabs: [], webSocketTabs: 0, groups: [] }
 /** What has a page. Everything else says that it has none yet. */
 const BUILT: readonly string[] = ['Dashboard', 'Intruder', 'Decoder', 'Comparer', 'Repeater', 'Logger', 'Organizer', 'Intercept', 'HTTP history', 'WebSockets history', 'Match and replace', 'Proxy settings', 'Site map', 'Scope']
 

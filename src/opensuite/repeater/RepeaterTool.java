@@ -137,11 +137,7 @@ public class RepeaterTool implements ToolModule {
 
     /** Colours new groups take, in turn. */
     /** The colours a group may take: seven soft, a grey, seven strong. */
-    private static final Color[] GROUP_COLORS = {
-            new Color(0xDD, 0xDD, 0xFB), new Color(0xFB, 0xD9, 0xD9), new Color(0xFB, 0xE2, 0xCC), new Color(0xD2, 0xEE, 0xD2),
-            new Color(0xDB, 0xE7, 0xFB), new Color(0xCD, 0xF1, 0xF6), new Color(0xF8, 0xD8, 0xF2), new Color(0xB9, 0xB9, 0xB9),
-            new Color(0x8E, 0x8E, 0xEE), new Color(0xE6, 0x62, 0x78), new Color(0xE6, 0x9E, 0x48), new Color(0x5D, 0xB6, 0x5D),
-            new Color(0x6A, 0x8D, 0xCE), new Color(0x5D, 0xC4, 0xD4), new Color(0xD6, 0x68, 0x98)};
+    private static final Color[] GROUP_COLORS = java.util.Arrays.stream(RepeaterSession.GROUP_RGB).mapToObj(Color::new).toArray(Color[]::new);
 
     private final java.util.List<TabGroup> tabGroups = new java.util.ArrayList<>();
     private final java.util.Map<Component, TabGroup> groupOf = new java.util.HashMap<>();

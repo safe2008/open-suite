@@ -161,11 +161,29 @@ export interface RepeaterTab {
   millis: number
   /** Moves whenever the response is replaced. */
   answers: number
+  /** Which of the sends is shown, from 1; 0 when nothing was sent. */
+  send: number
+  sends: number
+  /** Whether the request is no longer the one of that send. */
+  edited: boolean
+  /** Empty for a tab in none. */
+  group: string
 }
 
 export interface Repeater {
   tabs: RepeaterTab[]
   webSocketTabs: number
+  groups: TabGroup[]
+}
+
+export interface TabGroup {
+  name: string
+  color: string
+  collapsed: boolean
+}
+
+export async function collapseGroup(name: string, collapsed: boolean): Promise<void> {
+  await ask(`/api/repeater/groups?${new URLSearchParams({ name, collapsed: collapsed ? '1' : '0' })}`, { method: 'POST' })
 }
 
 export async function getRepeater(signal?: AbortSignal): Promise<Repeater> {
@@ -190,7 +208,7 @@ export async function saveRepeaterRequest(id: number, revision: number, bytes: U
 
 export async function changeRepeaterTab(
   id: number,
-  what: 'send' | 'cancel' | 'close' | 'title' | 'target',
+  what: 'send' | 'cancel' | 'close' | 'title' | 'target' | 'back' | 'forward' | 'group',
   query: Record<string, string> = {},
 ): Promise<void> {
   await ask(`/api/repeater/${id}/${what}?${new URLSearchParams(query)}`, { method: 'POST' })

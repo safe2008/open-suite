@@ -307,3 +307,5 @@ mark { background: color-mix(in srgb, var(--warn) 35%, transparent); }
 .rules .does button { margin-left: 4px; padding: 1px 7px; }
 .messages > :only-child { grid-column: 1 / -1; }
 .history .kind { width: 110px; }
+.tabs .group { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px; border: 1px solid; border-radius: 6px; }
+.tabs .fold { border: 0; background: none; }

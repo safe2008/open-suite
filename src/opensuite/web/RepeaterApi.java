@@ -4,6 +4,7 @@ import opensuite.core.HttpMode;
 import opensuite.core.HttpService;
 import opensuite.core.Json;
 import opensuite.repeater.RepeaterSession;
+import opensuite.repeater.RepeaterSession.Group;
 import opensuite.repeater.RepeaterSession.Tab;
 
 import java.util.Map;
@@ -20,6 +21,7 @@ final class RepeaterApi {
 
     String json() {
         return "{\"tabs\":[" + tabs.tabs().stream().map(RepeaterApi::row).collect(Collectors.joining(","))
+                + "],\"groups\":[" + tabs.groups().stream().map(RepeaterApi::row).collect(Collectors.joining(","))
                 + "],\"webSocketTabs\":" + tabs.webSocketTabs() + "}";
     }
 
@@ -34,8 +36,18 @@ final class RepeaterApi {
                 + ",\"status\":" + Json.quote(t.status())
                 + ",\"length\":" + t.response().length
                 + ",\"millis\":" + t.millis()
-                + ",\"answers\":" + t.answers() + "}";
+                + ",\"answers\":" + t.answers()
+                + ",\"send\":" + t.send()
+                + ",\"sends\":" + t.sends()
+                + ",\"edited\":" + t.edited()
+                + ",\"group\":" + Json.quote(t.group()) + "}";
     }
+
+    private static String row(Group g) {
+        return "{\"name\":" + Json.quote(g.name()) + ",\"color\":\"#%06x\"".formatted(g.rgb()) + ",\"collapsed\":" + g.collapsed() + "}";
+    }
+
+    boolean collapse(Map<String, String> query) { return tabs.collapse(query.getOrDefault("name", ""), "1".equals(query.get("collapsed"))); }
 
     /** Do what was asked of a tab; false when the tab is not there or not in a state for it. */
     boolean change(long id, String what, Map<String, String> query) {
@@ -43,6 +55,9 @@ final class RepeaterApi {
             case "send" -> tabs.send(id, mode(query.getOrDefault("mode", "1")));
             case "cancel" -> tabs.cancel(id);
             case "close" -> tabs.close(id);
+            case "back" -> tabs.step(id, true);
+            case "forward" -> tabs.step(id, false);
+            case "group" -> tabs.group(id, query.getOrDefault("name", "").isBlank() ? "" : title(query.get("name")));
             case "title" -> tabs.rename(id, title(query.getOrDefault("title", "")));
             case "target" -> tabs.retarget(id, target(query));
             default -> throw new IllegalArgumentException("Repeater cannot " + what);
@@ -59,7 +74,7 @@ final class RepeaterApi {
 
     private static String title(String given) {
         String title = given.strip();
-        if (title.isEmpty() || title.length() > LONGEST_TITLE) throw new IllegalArgumentException("A title has 1 to " + LONGEST_TITLE + " characters.");
+        if (title.isEmpty() || title.length() > LONGEST_TITLE) throw new IllegalArgumentException("A name has 1 to " + LONGEST_TITLE + " characters.");
         return title;
     }
 

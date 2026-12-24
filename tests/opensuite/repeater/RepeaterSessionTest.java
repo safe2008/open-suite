@@ -145,6 +145,62 @@ public final class RepeaterSessionTest {
             }
         }));
 
+        Harness.test("the sends of a tab can be gone back to, and an edit is not lost on the way", () -> session(null, (ctx, session) -> {
+            var site = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+            site.createContext("/", ex -> {
+                byte[] body = ("page " + ex.getRequestURI()).getBytes(StandardCharsets.UTF_8);
+                ex.sendResponseHeaders(200, body.length);
+                ex.getResponseBody().write(body);
+                ex.close();
+            });
+            site.start();
+            try {
+                long id = session.add(new HttpService("127.0.0.1", site.getAddress().getPort(), false), get("/one"));
+                Expect.isTrue(!session.step(id, true) && !session.step(id, false), "nothing was sent yet");
+                session.send(id, HttpMode.HTTP_1);
+                Tab now = settled(session, id);
+                session.edit(id, now.revision(), get("/two"));
+                session.send(id, HttpMode.HTTP_1);
+                now = settled(session, id);
+                Expect.equal(now.send() + " of " + now.sends() + now.edited(), "2 of 2false", "the last is shown");
+
+                long revision = now.revision();
+                Expect.isTrue(session.step(id, true), "back");
+                now = session.tab(id).orElseThrow();
+                Expect.isTrue(new String(now.request(), StandardCharsets.ISO_8859_1).startsWith("GET /one"), "the first request");
+                Expect.isTrue(new String(now.response(), StandardCharsets.ISO_8859_1).endsWith("page /one"), "with its response");
+                Expect.isTrue(now.revision() > revision, "a page showing the old request takes this one");
+                Expect.isTrue(!session.step(id, true), "there is none before it");
+
+                session.edit(id, now.revision(), get("/three"));
+                Expect.isTrue(session.tab(id).orElseThrow().edited(), "edited");
+                Expect.isTrue(session.step(id, true), "back to what the edit was made from");
+                now = session.tab(id).orElseThrow();
+                Expect.equal(now.send() + " of " + now.sends() + now.edited(), "1 of 3false", "the edit has a place of its own");
+                session.step(id, false);
+                Expect.isTrue(session.step(id, false), "forward to the edit");
+                now = session.tab(id).orElseThrow();
+                Expect.isTrue(new String(now.request(), StandardCharsets.ISO_8859_1).startsWith("GET /three"), "it is all there");
+                Expect.equal(now.status() + now.response().length, "Not sent0", "and has no response");
+            } finally { site.stop(0); }
+        }));
+
+        Harness.test("tabs are put in groups, which the desktop finds in the project", () -> session(desktopProject(), (ctx, session) -> {
+            Expect.equal(session.groups().toString(), "[Group[name=logins, rgb=3368601, collapsed=false]]", "the desktop's own");
+            long admin = session.tabs().get(1).id();
+            Expect.isTrue(session.group(admin, "admins"), "a new group");
+            Expect.isTrue(session.collapse("admins", true), "folded");
+            var saved = (RepeaterTool.Snapshot) ctx.heldToolStates().get("repeater");
+            Expect.equal(saved.groups.get(1).name + saved.groups.get(1).collapsed + (saved.groups.get(1).rgb >>> 24) + saved.tabs.get(2).group, "adminstrue255admins", "saved");
+            session.group(admin, "logins");
+            Expect.equal(session.groups().size(), 1, "a group with no tabs is gone");
+            Expect.isTrue(!session.collapse("admins", false), "and cannot be opened");
+            session.group(admin, "admins");
+            Expect.isTrue(!session.groups().get(1).collapsed(), "one of the same name starts open");
+            session.group(admin, "");
+            Expect.equal(session.tab(admin).orElseThrow().group(), "", "out of any group");
+        }));
+
         Harness.test("a send that hangs can be cancelled, and one that fails says why", () -> session(null, (ctx, session) -> {
             int port;
             try (ServerSocket site = new ServerSocket(0, 5, InetAddress.getLoopbackAddress())) {
