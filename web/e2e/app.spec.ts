@@ -334,3 +334,40 @@ test('an item is set aside with notes, and the Logger shows what every tool sent
   await page.getByLabel('Tool', { exact: true }).selectOption('proxy')
   await expect(page.locator('tbody tr:visible', { hasText: 'repeater' })).toHaveCount(0)
 })
+
+test('the Dashboard has the two live tasks, and says what a scan needs', async ({ page }) => {
+  const { link, proxyPort } = await start()
+  await page.goto(link)
+  await tool(page, 'Dashboard').click()
+  const cards = page.getByRole('region', { name: 'Tasks' }).getByRole('listitem')
+  await expect(cards).toHaveCount(2)
+  await visit(proxyPort, '/crawled')
+  // The crawl counts what passes through the proxy.
+  const details = page.getByRole('region', { name: 'Task details' })
+  await expect(details.getByRole('region', { name: 'Task progress' })).toContainText(/Locations found[1-9]/)
+
+  await cards.nth(1).getByRole('button', { name: /Live audit/ }).click()
+  await cards.nth(1).getByRole('button', { name: 'Pause' }).click()
+  await expect(cards.nth(1)).toContainText('Paused')
+  await details.getByRole('button', { name: 'Event log' }).click()
+  await expect(details).toContainText('Capture paused')
+  await cards.nth(1).getByRole('button', { name: 'Resume' }).click()
+  await expect(cards.nth(1)).toContainText('Running')
+  for (const name of ['Audit items', /^Issues/, 'Logger', 'Audit log', 'Summary']) await details.getByRole('button', { name }).click()
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-dashboard.png') })
+
+  // There is no engine beside these tests.
+  await expect(page.getByRole('alert')).toContainText('./fetch-zap.sh')
+  await page.getByRole('button', { name: 'New scan' }).click()
+  const dialog = page.getByRole('dialog', { name: 'New scan' })
+  await dialog.getByLabel(/Addresses to scan/).fill('shop.test')
+  await dialog.getByRole('button', { name: 'Start scan' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('Use the form https://host/path')
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-newscan.png') })
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toHaveCount(0)
+
+  await cards.nth(1).getByRole('button', { name: 'Delete' }).click()
+  await cards.nth(1).getByRole('button', { name: 'Stop and delete?' }).click()
+  await expect(cards).toHaveCount(1)
+})

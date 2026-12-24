@@ -241,3 +241,33 @@ td.s5, td.s0 { color: var(--bad); }
 .scope li, .scope form { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
 .scope input[type='text'] { width: 340px; }
 .notes { flex: 1; min-width: 160px; }
+.page > main.dashboard { grid-template-columns: minmax(280px, 400px) minmax(0, 1fr); }
+.tasks { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
+.tasks h2, .task-title { font-size: 15px; color: var(--strong); }
+.task-title { padding: 10px 14px; }
+.tasks ul, .summary ul { margin: 0; padding: 0; list-style: none; }
+.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.card { margin: 8px 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); }
+.card[aria-current] { background: var(--chosen); }
+.card .title { padding: 0; border: 0; background: none; text-align: left; font-weight: 600; color: var(--strong); }
+.card p { margin-top: 4px; }
+.card progress { width: 100%; margin-top: 6px; accent-color: var(--accent); }
+.counts { float: right; }
+.actions { display: flex; gap: 8px; margin-top: 8px; }
+.summary { overflow: auto; padding: 14px 20px; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; align-content: start; }
+.summary h3 { margin: 0 0 8px; font-size: 13px; color: var(--strong); }
+.summary dl { margin: 0; }
+.summary dt { color: var(--quiet); }
+.summary dd { margin: 0 0 6px; overflow-wrap: anywhere; }
+.summary li { padding: 2px 0; overflow-wrap: anywhere; }
+.history .when { width: 190px; }
+dialog { width: min(560px, 92vw); padding: 20px; color: var(--text); background: var(--back); border: 1px solid var(--line); border-radius: 8px; }
+dialog::backdrop { background: rgb(0 0 0 / 50%); }
+dialog h2 { font-size: 16px; color: var(--strong); }
+dialog fieldset { margin: 14px 0 0; padding: 8px 12px 12px; border: 1px solid var(--line); border-radius: 6px; }
+dialog fieldset > label + label:not(.field) { margin-left: 16px; }
+.field { display: grid; gap: 4px; margin-top: 12px; }
+fieldset .field:first-of-type { margin-top: 0; }
+textarea { font: inherit; }
+dialog .actions { justify-content: flex-end; margin-top: 16px; }
+dialog p { margin-top: 12px; }

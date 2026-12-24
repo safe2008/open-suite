@@ -7,6 +7,7 @@ import opensuite.core.HttpMessage;
 import opensuite.core.Issue;
 import opensuite.core.Json;
 import opensuite.core.LogEntry;
+import opensuite.core.ScanTask;
 import opensuite.core.SuiteContext;
 import opensuite.organizer.OrganizerItem;
 import opensuite.repeater.RepeaterSession;
@@ -64,6 +65,9 @@ import java.util.regex.Pattern;
  * GET /api/organizer                   what was set aside, and /{id}/request and /response
  * POST /api/organizer?from=            set an item of the history aside; /{id}/{status|notes} has the new one in the body,
  *                                      /{id}/remove, and /{id}/repeat opens a Repeater tab and gives its id
+ * GET /api/tasks                       the Dashboard's tasks; /{number} is one with its log and what it audited,
+ *                                      /{number}/issues and /{number}/history?q= what it found and sent
+ * POST /api/tasks                      start the scan in the body; /{number}/{pause|resume|again|remove}
  * GET /api/eventlog                    what Open Suite has reported, newest first
  * GET /api/issues                      every issue, most serious first
  * GET /api/memory                      the memory in use
@@ -81,6 +85,7 @@ public final class WebServer implements AutoCloseable {
     private static final Pattern RELEASE = Pattern.compile("/api/intercept/(\\d{1,18}|all)/(forward|drop)");
     private static final Pattern NODE = Pattern.compile("/api/sitemap/(\\d{1,18})/(items|issues|scope)");
     private static final Pattern KEPT = Pattern.compile("/api/organizer/(\\d{1,18})/([a-z]+)");
+    private static final Pattern TASK = Pattern.compile("/api/tasks/(\\d{1,9})(?:/([a-z]+))?");
     private static final Pattern RULE = Pattern.compile("/api/scope/(include|exclude)/([a-z]+)");
     private static final Map<String, String> TYPES = Map.of(
             "html", "text/html; charset=utf-8", "js", "text/javascript; charset=utf-8",
@@ -100,8 +105,10 @@ public final class WebServer implements AutoCloseable {
     private final SuiteApi suite;
     private final TargetApi target;
     private final OrganizerApi organizer;
+    private final TasksApi tasks;
     private final Changes changes = new Changes();
     private final SuiteContext.ScopeListener scopeChanged = () -> { changes.changed(Topic.SCOPE); changes.changed(Topic.SITEMAP); };
+    private final SuiteContext.TaskListener taskChanged = t -> changes.changed(Topic.TASKS);
     private final SuiteContext.AlertListener eventLogged = a -> changes.changed(Topic.EVENTLOG);
     private final Semaphore streams = new Semaphore(MOST_STREAMS);
     private final HttpServer server;
@@ -125,6 +132,8 @@ public final class WebServer implements AutoCloseable {
         this.target = new TargetApi(session.context(), session.siteMap());
         session.siteMap().onChange(() -> changes.changed(Topic.SITEMAP));
         session.context().addScopeListener(scopeChanged);
+        this.tasks = new TasksApi(session);
+        session.context().addTaskListener(taskChanged);
         this.organizer = new OrganizerApi(session.context().organizer());
         session.context().organizer().addListener(() -> changes.changed(Topic.ORGANIZER));
         session.context().store().addListener(changes);
@@ -147,6 +156,7 @@ public final class WebServer implements AutoCloseable {
         session.context().removeIssueListener(changes);
         session.context().removeAlertListener(eventLogged);
         session.context().removeScopeListener(scopeChanged);
+        session.context().removeTaskListener(taskChanged);
         server.stop(0);
         threads.shutdownNow();
     }
@@ -198,6 +208,17 @@ public final class WebServer implements AutoCloseable {
         Matcher node = NODE.matcher(path), rule = RULE.matcher(path);
         if (node.matches() && node.group(2).equals("scope")) {
             changeTarget(ex, target.setInScope(Long.parseLong(node.group(1)), flag(query, "in")));
+            return;
+        }
+        Matcher task = TASK.matcher(path);
+        if (path.equals("/api/tasks")) {
+            send(ex, 200, JSON, bytes("{\"number\":" + tasks.start(new String(edited(ex), StandardCharsets.UTF_8)) + "}"));
+            return;
+        }
+        if (task.matches() && task.group(2) != null) {
+            Optional<ScanTask> found = tasks.find(Integer.parseInt(task.group(1)));
+            if (found.isEmpty() || !tasks.change(found.get(), task.group(2))) error(ex, 409, "This task was removed, or cannot do this now.");
+            else send(ex, 200, JSON, bytes("{}"));
             return;
         }
         if (path.startsWith("/api/organizer")) { organize(ex, path, query); return; }
@@ -320,6 +341,18 @@ public final class WebServer implements AutoCloseable {
             }
             return;
         }
+        Matcher task = TASK.matcher(path);
+        if (task.matches()) {
+            Optional<ScanTask> found = tasks.find(Integer.parseInt(task.group(1)));
+            if (found.isEmpty()) { error(ex, 404, "This task was removed."); return; }
+            switch (task.group(2) == null ? "" : task.group(2)) {
+                case "" -> send(ex, 200, JSON, bytes(tasks.detail(found.get())));
+                case "issues" -> send(ex, 200, JSON, bytes(suite.issues(TasksApi.issuesOf(found.get()))));
+                case "history" -> send(ex, 200, JSON, bytes(history.list(HistoryApi.Filter.from(query(ex)), TasksApi.trafficOf(found.get()))));
+                default -> error(ex, 404, "There is nothing at this address.");
+            }
+            return;
+        }
         Matcher kept = KEPT.matcher(path);
         if (kept.matches()) {
             Optional<OrganizerItem> found = organizer.find(Long.parseLong(kept.group(1)));
@@ -347,6 +380,7 @@ public final class WebServer implements AutoCloseable {
                 Map<String, String> query = query(ex);
                 send(ex, 200, JSON, bytes(target.tree(query.getOrDefault("open", ""), flag(query, "inScope"))));
             }
+            case "/api/tasks" -> send(ex, 200, JSON, bytes(tasks.list()));
             case "/api/organizer" -> send(ex, 200, JSON, bytes(organizer.list()));
             case "/api/scope" -> send(ex, 200, JSON, bytes(target.scope()));
             case "/api/issue", "/api/issue/request", "/api/issue/response" -> issue(ex, path.substring("/api/issue".length()));

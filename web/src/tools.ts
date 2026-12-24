@@ -7,10 +7,10 @@ export const TOOLS = [
 ] as const
 export type Tool = (typeof TOOLS)[number]
 
-/** The parts of the tools that have several, the first being the one shown first. */
+/** The parts of the tools that have several, in the desktop's order. */
 export const VIEWS = {
   Target: ['Site map', 'Scope', 'Issues'],
-  Proxy: ['HTTP history', 'Intercept', 'WebSockets history', 'Match and replace', 'Proxy settings'],
+  Proxy: ['Intercept', 'HTTP history', 'WebSockets history', 'Match and replace', 'Proxy settings'],
 } as const satisfies Partial<Record<Tool, readonly string[]>>
 type Divided = keyof typeof VIEWS
 export type View = (typeof VIEWS)[Divided][number]

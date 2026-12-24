@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Predicate;
 
 /** Recorded traffic as the Web App lists it, for the proxy's history and the Logger: newest first, filtered here so a large project never crosses the wire whole. */
 final class HistoryApi {
@@ -49,13 +50,16 @@ final class HistoryApi {
 
     HistoryApi(MessageStore store) { this.store = store; }
 
-    String list(Filter filter) {
+    String list(Filter filter) { return list(filter, e -> filter.tool().isEmpty() || filter.tool().equals(e.tool())); }
+
+    /** The entries that are {@code among} those listed, narrowed by the filter; its tool is not looked at. */
+    String list(Filter filter, Predicate<LogEntry> among) {
         List<LogEntry> all = store.all();
         StringBuilder rows = new StringBuilder();
         int total = 0, matched = 0;
         for (int i = all.size() - 1; i >= 0; i--) {
             LogEntry e = all.get(i);
-            if (!filter.tool().isEmpty() && !filter.tool().equals(e.tool())) continue;
+            if (!among.test(e)) continue;
             total++;
             if (!filter.matches(e)) continue;
             if (matched++ < filter.limit()) {

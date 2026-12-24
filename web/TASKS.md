@@ -21,11 +21,11 @@ finishes it, with its tests. The main features of every tool come first, in this
 - [x] Logger: all tools' traffic, filtered
 - [x] Organizer: saved items, notes, send to Repeater
 - [ ] Dashboard
-  - [ ] Launching scans moved to the Core and used by both applications
-  - [ ] New scan: addresses, crawl or audit, preset configuration, simple login
-  - [ ] Task cards: pause, resume, cancel, issue counts
-  - [ ] Live tasks: passive crawl and live audit, on from the start
-  - [ ] Task details: summary, audit items, issues, event log, logger, audit log
+  - [x] Launching scans moved to the Core and used by both applications
+  - [x] New scan: addresses, crawl or audit, preset configuration, simple login
+  - [x] Task cards: pause, resume, cancel, issue counts
+  - [x] Live tasks: passive crawl and live audit, on from the start
+  - [x] Task details: summary, audit items, issues, event log, logger, audit log
   - [ ] Issues with their evidence, and marking false positives
 - [ ] Decoder: chained encoding, decoding and hashing
 - [ ] Comparer: word and byte differences
@@ -47,7 +47,7 @@ finishes it, with its tests. The main features of every tool come first, in this
 - [ ] Target: site map comparison, issue definitions, scope rules made of expressions, asking whether to stop recording what is out of scope
 - [ ] Logger: pause, export and clear
 - [ ] Organizer: collections
-- [ ] Dashboard: custom scan configurations, recorded logins, API definitions, reports
+- [ ] Dashboard: live crawl view, more live tasks, custom scan configurations, recorded logins, API definitions, reports
 - [ ] Intruder: the other payload types, payload processing, saved attacks
 - [ ] Sequencer: live capture
 - [ ] Settings: configuration library, hotkeys, every remaining page

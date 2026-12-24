@@ -363,3 +363,82 @@ export async function repeatOrganizerItem(id: number): Promise<number> {
   const response = await ask(`/api/organizer/${id}/repeat`, { method: 'POST' })
   return ((await response.json()) as { id: number }).id
 }
+
+export interface Task {
+  number: number
+  title: string
+  configuration: string
+  scope: string
+  live: boolean
+  state: 'Running' | 'Paused' | 'Finished'
+  /** From 0 to 1, or less than 0 when it cannot be told. */
+  progress: number
+  high: number
+  medium: number
+  low: number
+  info: number
+  requests: number
+  locations: number
+  note: string
+  /** Whether the same scan can be started again. */
+  again: boolean
+}
+
+export interface Tasks {
+  /** What has to be installed before a scan can be started, or empty. */
+  missing: string
+  tasks: Task[]
+}
+
+export interface ScanItem {
+  url: string
+  status: string
+  run: number
+  rules: number
+  issues: number
+}
+
+export interface TaskDetail {
+  task: Task
+  startedAt: number
+  caution: string
+  /** The newest first. */
+  log: { time: number; line: string }[]
+  sites: { site: string; status: string; locations: number; note: string }[]
+  itemsTotal: number
+  items: ScanItem[]
+}
+
+export interface ScanWanted {
+  urls: string[]
+  audit: boolean
+  configuration: string
+  username: string
+  password: string
+}
+
+export async function getTasks(signal?: AbortSignal): Promise<Tasks> {
+  return (await get('/api/tasks', signal)).json()
+}
+
+export async function getTask(number: number, signal?: AbortSignal): Promise<TaskDetail> {
+  return (await get(`/api/tasks/${number}`, signal)).json()
+}
+
+export async function getTaskIssues(number: number, signal?: AbortSignal): Promise<Issues> {
+  return (await get(`/api/tasks/${number}/issues`, signal)).json()
+}
+
+export async function getTaskHistory(number: number, signal?: AbortSignal): Promise<History> {
+  return (await get(`/api/tasks/${number}/history`, signal)).json()
+}
+
+export async function changeTask(number: number, what: 'pause' | 'resume' | 'again' | 'remove'): Promise<void> {
+  await ask(`/api/tasks/${number}/${what}`, { method: 'POST' })
+}
+
+/** Gives the number of the scan's task. */
+export async function startScan(wanted: ScanWanted): Promise<number> {
+  const response = await ask('/api/tasks', { method: 'POST', body: JSON.stringify(wanted) })
+  return ((await response.json()) as { number: number }).number
+}

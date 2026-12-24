@@ -99,6 +99,7 @@ public final class WebMain {
     private static void start(Options options) throws Exception {
         Path home = Path.of(System.getProperty("user.home"), ".opensuite"), opener = home.resolve("open-web-app-" + ProcessHandle.current().pid() + ".html");
         WebSession session = new WebSession(home, options.project(), options.proxyPort());
+        session.startLiveTasks();
         WebServer server;
         try { server = new WebServer(session, options.port(),
                     next -> {

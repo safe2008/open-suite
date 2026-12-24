@@ -3,6 +3,7 @@ package opensuite.web;
 import com.sun.net.httpserver.HttpServer;
 import opensuite.core.JsonValue;
 import opensuite.core.LogEntry;
+import opensuite.core.ScanTask;
 import opensuite.core.HttpMessage;
 import opensuite.core.HttpService;
 import opensuite.core.Issue;
@@ -106,6 +107,7 @@ public final class WebServerTest {
         projectOptions();
         target();
         organizer();
+        tasks();
         frame();
         options();
     }
@@ -503,6 +505,66 @@ public final class WebServerTest {
                 Expect.equal(post(server, key, at, "").status(), 409, "once");
             });
         });
+    }
+
+    /** The scans here are stand-ins: a real one needs the engine and its browser. */
+    private void tasks() {
+        Harness.test("a task's page has its own issues, traffic and log", () -> serving(null, folder(), (session, server) -> {
+            String key = key(server);
+            HttpService shop = new HttpService("shop.test", 80, false), other = new HttpService("other.test", 80, false);
+            ScanTask scan = new ScanTask(ScanTask.Type.AUDIT, "Crawl and audit of shop.test", "Crawl and audit - Fast");
+            scan.sites().add(shop.url(), shop.url() + "/");
+            scan.log("first");
+            scan.log("second");
+            session.context().addTask(scan);
+            byte[] request = "GET /a HTTP/1.1\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1);
+            for (HttpService service : new HttpService[]{shop, other})
+                for (String tool : new String[]{"crawl", "audit", "proxy"}) session.context().store().add(new LogEntry(tool, service, new HttpMessage(request)));
+            for (String[] found : new String[][]{{"Its own", "Scan " + scan.number}, {"Another's", "Scan 0"}}) {
+                Issue issue = Issue.builder(found[0]).severity(Issue.Severity.HIGH).service(shop).path("/a").build();
+                issue.addFoundBy(found[1]);
+                session.context().addIssue(issue);
+            }
+
+            String at = "/api/tasks/" + scan.number;
+            JsonValue detail = JsonValue.parse(ask(server.port(), "GET", at, key).body());
+            Expect.equal(detail.get("log").at(0).get("line").asString(), "second", "the newest line first");
+            Expect.equal(JsonValue.parse(ask(server.port(), "GET", at + "/history", key).body()).get("total").asInt(), 2, "what the engine sent to its site");
+            JsonValue issues = JsonValue.parse(ask(server.port(), "GET", at + "/issues", key).body());
+            Expect.equal(issues.get("total").asInt() + issues.get("issues").at(0).get("title").asString(), "1Its own", "what it found");
+            Expect.equal(ask(server.port(), "GET", at + "/else", key).status(), 404, "nothing else");
+        }));
+
+        Harness.test("a task is paused, resumed and removed", () -> serving(null, folder(), (session, server) -> {
+            String key = key(server);
+            ScanTask scan = new ScanTask(ScanTask.Type.AUDIT, "Audit", "Audit - Fast");
+            session.context().addTask(scan);
+            String at = "/api/tasks/" + scan.number;
+            Expect.equal(post(server, key, at + "/pause", "").status(), 200, "paused");
+            Expect.equal(scan.state(), ScanTask.State.PAUSED, "it is");
+            post(server, key, at + "/resume", "");
+            Expect.equal(scan.state(), ScanTask.State.RUNNING, "and runs again");
+            Expect.equal(post(server, key, at + "/again", "").status(), 409, "not started here, so not known how to start it again");
+            Expect.equal(post(server, key, at + "/burn", "").status(), 400, "no such thing to do");
+            scan.setState(ScanTask.State.FINISHED);
+            Expect.equal(post(server, key, at + "/resume", "").status(), 409, "a finished task does not run on");
+            Expect.equal(post(server, key, at + "/remove", "").status(), 200, "removed");
+            Expect.isTrue(scan.cancelled(), "its scan is told to stop");
+            Expect.equal(ask(server.port(), "GET", at, key).status(), 404, "gone");
+        }));
+
+        Harness.test("a scan that makes no sense is refused before anything is sent", () -> serving(null, folder(), (session, server) -> {
+            String key = key(server);
+            for (String body : new String[]{"", "[]", "{}", "{\"urls\":[]}",
+                    "{\"urls\":[\"shop.test\"],\"configuration\":\"Fast\"}",
+                    "{\"urls\":[\"file:///etc/passwd\"],\"configuration\":\"Fast\"}",
+                    "{\"urls\":[\"http://\"],\"configuration\":\"Fast\"}",
+                    "{\"urls\":[\"http://shop.test/a b\"],\"configuration\":\"Fast\"}",
+                    "{\"urls\":[7],\"configuration\":\"Fast\"}",
+                    "{\"urls\":[\"http://shop.test/\"],\"configuration\":\"Furious\"}"})
+                Expect.equal(post(server, key, "/api/tasks", body).status(), 400, body);
+            Expect.equal(session.context().tasks().size(), 0, "no task was made");
+        }));
     }
 
     private void frame() {

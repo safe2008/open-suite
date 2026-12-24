@@ -3,7 +3,13 @@ package opensuite.web;
 import opensuite.core.PrivateFiles;
 import opensuite.core.ProjectOptions;
 import opensuite.core.Debug;
+import opensuite.core.Issue;
+import opensuite.core.LogEntry;
+import opensuite.core.MessageStore;
+import opensuite.core.ScanTask;
 import opensuite.core.SuiteContext;
+import opensuite.engine.LiveTasks;
+import opensuite.engine.ScanRunner;
 import opensuite.proxy.ProxyListener;
 import opensuite.proxy.ProxyOption;
 import opensuite.proxy.ProxyServer;
@@ -14,6 +20,7 @@ import opensuite.ui.StateIO;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -34,6 +41,9 @@ public final class WebSession implements AutoCloseable {
     private final LiveSiteMap siteMap = new LiveSiteMap(ctx);
     private final ScheduledExecutorService autosave = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().daemon().name("web-autosave").factory());
+    private final ScanRunner scans = new ScanRunner(ctx);
+    /** The crawl and the audit of the proxy's traffic, or null until they are started. */
+    private volatile LiveTasks live;
     private boolean closed;
 
     /**
@@ -93,6 +103,43 @@ public final class WebSession implements AutoCloseable {
 
     LiveSiteMap siteMap() { return siteMap; }
 
+    ScanRunner scans() { return scans; }
+
+    /** Start the two live tasks, and with them the scan engine when it is installed. */
+    public synchronized void startLiveTasks() {
+        if (live != null || closed) return;
+        LiveTasks tasks = new LiveTasks(ctx, () -> { LiveTasks l = live; if (l != null) l.showCrawled(); });
+        live = tasks;
+        ctx.store().addListener(new MessageStore.Listener() {
+            @Override public void entryAdded(LogEntry e) { if (e.tool().equals("proxy")) tasks.count(e); }
+            @Override public void entryUpdated(LogEntry e) { }
+            @Override public void reloaded(List<LogEntry> all) { }
+        });
+        ctx.addIssueListener(new SuiteContext.IssueListener() {
+            @Override public void issueAdded(Issue i) { tasks.showIssues(ctx.issues()); }
+            @Override public void issueUpdated(Issue i) { }
+            @Override public void issuesReloaded() { tasks.showIssues(ctx.issues()); }
+        });
+        tasks.showIssues(ctx.issues());
+    }
+
+    /** Pause a task or set it running again. */
+    void setRunning(ScanTask task, boolean on) {
+        LiveTasks l = live;
+        if (l != null) { l.setRunning(task, on); return; }
+        task.setState(on ? ScanTask.State.RUNNING : ScanTask.State.PAUSED);
+        ctx.taskChanged(task);
+    }
+
+    /** Stop a task and take it off the Dashboard. The issues it found stay. */
+    void remove(ScanTask task) {
+        task.cancel();
+        LiveTasks l = live;
+        if (l != null) l.switchWork(task, false);
+        scans.forget(task);
+        ctx.removeTask(task);
+    }
+
     /** The port the proxy is listening on, or -1 when it could not start. */
     public int proxyPort() {
         for (ProxyListener l : proxy.listeners()) if (l.running) return l.port;
@@ -105,6 +152,10 @@ public final class WebSession implements AutoCloseable {
         closed = true;
         interceptor.hold(false);   // before the proxy stops, so nothing arriving meanwhile is held with nobody to release it
         repeater.close();
+        for (ScanTask task : ctx.tasks()) {
+            task.cancel();
+            if (live != null) live.switchWork(task, false);
+        }
         proxy.stopAll();
         try {
             if (ctx.projectFile() != null) StateIO.save(ctx, ctx.projectFile());
