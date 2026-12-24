@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { getHeld, releaseAll, releaseHeld, setIntercept, type Held, type Intercept } from './api'
 import { toBytes, toEditable, type Editable } from './edit'
+import { useAction } from './live'
 
 interface Props {
   intercept: Intercept
@@ -10,15 +11,10 @@ interface Props {
 export function InterceptPage({ intercept, problem }: Props) {
   const { enabled, responses, held } = intercept
   const [selected, setSelected] = useState<number | null>(null)
-  const [failure, setFailure] = useState('')
+  const [failure, act] = useAction()
   // By message, so looking at another one does not lose what was typed.
   const [drafts, setDrafts] = useState<Record<number, string>>({})
   const current = held.find((h) => h.id === selected) ?? held.at(0)
-
-  const act = (action: Promise<void>) => {
-    setFailure('')
-    action.catch((e: Error) => setFailure(e.message))
-  }
 
   return (
     <>

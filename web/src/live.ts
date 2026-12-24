@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError } from './api'
 
 export type Connection = 'connecting' | 'live' | 'lost' | 'signed-out'
-export type Topic = 'history' | 'intercept'
+export type Topic = 'history' | 'intercept' | 'repeater'
 
 export interface Live {
   connection: Connection
@@ -13,7 +13,7 @@ export interface Live {
 /** The one event stream of this tab. */
 export function useLive(): Live {
   const [connection, setConnection] = useState<Connection>('connecting')
-  const listeners = useRef<Record<Topic, Set<() => void>>>({ history: new Set(), intercept: new Set() })
+  const listeners = useRef<Record<Topic, Set<() => void>>>({ history: new Set(), intercept: new Set(), repeater: new Set() })
 
   useEffect(() => {
     const events = new EventSource('/api/events')
@@ -21,6 +21,7 @@ export function useLive(): Live {
     events.addEventListener('open', () => setConnection('live'))
     events.addEventListener('history', () => tell('history'))
     events.addEventListener('intercept', () => tell('intercept'))
+    events.addEventListener('repeater', () => tell('repeater'))
     events.addEventListener('error', () => {
       setConnection((now) => (now === 'signed-out' ? now : 'lost'))
       // The browser does not try again after a refusal; asking for the data finds out why.
@@ -80,4 +81,14 @@ export function useLiveData<T>({ subscribe, signedOut }: Live, topic: Topic, loa
   }, [subscribe, signedOut, topic, load])
 
   return { data, problem }
+}
+
+/** For what a click starts: the last thing that went wrong, cleared by the next click. */
+export function useAction(): [string, (action: Promise<unknown>) => void] {
+  const [failure, setFailure] = useState('')
+  const act = useCallback((action: Promise<unknown>) => {
+    setFailure('')
+    action.catch((e: Error) => setFailure(e.message))
+  }, [])
+  return [failure, act]
 }

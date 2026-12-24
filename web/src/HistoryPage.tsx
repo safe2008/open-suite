@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { getHistory, type Filter, type History, type Status } from './api'
+import { getHistory, getMessage, type Entry, type Filter, type History, type Status } from './api'
 import { HistoryTable } from './HistoryTable'
 import { useLiveData, type Live } from './live'
 import { MessageView } from './MessageView'
@@ -10,7 +10,14 @@ const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 const NO_FILTER: Filter = { q: '', method: '', status: '' }
 const EMPTY: History = { total: 0, matched: 0, entries: [] }
 
-export function HistoryPage({ live, status }: { live: Live; status: Status | null }) {
+interface Props {
+  live: Live
+  status: Status | null
+  /** Open a Repeater tab on an item. */
+  onRepeat: (number: number) => void
+}
+
+export function HistoryPage({ live, status, onRepeat }: Props) {
   const [filter, setFilter] = useState(NO_FILTER)
   const [limit, setLimit] = useState(PAGE)
   const [selected, setSelected] = useState<number | null>(null)
@@ -67,14 +74,26 @@ export function HistoryPage({ live, status }: { live: Live; status: Status | nul
             <p className="empty">The newest {MOST.toLocaleString()} are listed. Filter to find older ones.</p>
           )}
         </div>
-        {entry && (
-          <div className="messages">
-            <MessageView key={`q${entry.number}`} entry={entry} side="request" />
-            <MessageView key={`r${entry.number}`} entry={entry} side="response" />
-          </div>
-        )}
+        {entry && <Exchange key={entry.number} entry={entry} onRepeat={onRepeat} />}
       </main>
     </>
+  )
+}
+
+function Exchange({ entry, onRepeat }: { entry: Entry; onRepeat: (number: number) => void }) {
+  const { number, status, length } = entry
+  const request = useCallback((full: boolean, signal: AbortSignal) => getMessage(number, 'request', full, signal), [number])
+  // The status and length are here because a response arrives after its row does.
+  const response = useCallback((full: boolean, signal: AbortSignal) => getMessage(number, 'response', full, signal), [number, status, length])
+  return (
+    <div className="messages">
+      <MessageView title="Request" load={request} empty="No request was recorded.">
+        <button type="button" onClick={() => onRepeat(number)}>
+          Send to Repeater
+        </button>
+      </MessageView>
+      <MessageView title="Response" load={response} empty={entry.error || 'No response yet.'} note={entry.note} />
+    </div>
   )
 }
 

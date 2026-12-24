@@ -97,7 +97,9 @@ td.s5, td.s0 { color: var(--bad); }
 .messages { display: grid; grid-template-columns: 1fr 1fr; min-height: 0; border-top: 1px solid var(--line); }
 .message { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .message + .message { border-left: 1px solid var(--line); }
-.message h2 { font-size: 12px; font-weight: 600; padding: 6px 14px; background: var(--raised); }
+.title { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 3px 14px; background: var(--raised); }
+.title h2 { font-size: 12px; font-weight: 600; }
+.title button { padding: 1px 8px; font-size: 12px; }
 .message pre { flex: 1; margin: 0; padding: 10px 14px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .page > main.intercept { grid-template-columns: minmax(200px, 28%) minmax(0, 1fr); }
 .held { margin: 0; padding: 0; list-style: none; overflow: auto; border-right: 1px solid var(--line); }
@@ -116,6 +118,13 @@ td.s5, td.s0 { color: var(--bad); }
 }
 .held button[aria-current='true'] { background: var(--chosen); }
 .held small { display: block; color: var(--quiet); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 14px; border-bottom: 1px solid var(--line); }
+.tabs button[aria-pressed='true'] { background: var(--chosen); }
+.target { width: 280px; font: 12px var(--mono); }
+.name { width: 110px; }
+.exchange { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; }
+.exchange .message { border-left: 1px solid var(--line); }
+
 .editor { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .editor textarea {
   flex: 1;
@@ -136,6 +145,6 @@ td.s5, td.s0 { color: var(--bad); }
 
 @media (max-width: 720px) {
   .page > main.intercept { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) minmax(0, 2fr); }
-  .messages { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+  .messages, .exchange { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
   .message + .message { border-left: 0; border-top: 1px solid var(--line); }
 }

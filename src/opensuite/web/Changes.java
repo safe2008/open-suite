@@ -6,15 +6,15 @@ import opensuite.core.MessageStore;
 import java.util.List;
 
 /**
- * Says that the history or the held messages changed, and not how: a browser asks again for what it shows. However
+ * Says that the history, the held messages or Repeater changed, and not how: a browser asks again for what it shows. However
  * fast traffic arrives, a waiting tab is told once for all of it.
  */
 final class Changes implements MessageStore.Listener {
 
     /** How often each has changed. */
-    record Stamps(long history, long intercept) {}
+    record Stamps(long history, long intercept, long repeater) {}
 
-    private Stamps stamps = new Stamps(0, 0);
+    private Stamps stamps = new Stamps(0, 0, 0);
 
     @Override public void entryAdded(LogEntry e) { historyChanged(); }
     @Override public void entryUpdated(LogEntry e) { historyChanged(); }
@@ -22,12 +22,17 @@ final class Changes implements MessageStore.Listener {
     @Override public void reloaded(List<LogEntry> all) { historyChanged(); }
 
     private synchronized void historyChanged() {
-        stamps = new Stamps(stamps.history() + 1, stamps.intercept());
+        stamps = new Stamps(stamps.history() + 1, stamps.intercept(), stamps.repeater());
         notifyAll();
     }
 
     synchronized void interceptChanged() {
-        stamps = new Stamps(stamps.history(), stamps.intercept() + 1);
+        stamps = new Stamps(stamps.history(), stamps.intercept() + 1, stamps.repeater());
+        notifyAll();
+    }
+
+    synchronized void repeaterChanged() {
+        stamps = new Stamps(stamps.history(), stamps.intercept(), stamps.repeater() + 1);
         notifyAll();
     }
 

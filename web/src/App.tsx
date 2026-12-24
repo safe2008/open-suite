@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
-import { getIntercept, getStatus, type Intercept, type Status } from './api'
+import { getIntercept, getRepeater, getStatus, newRepeaterTab, type Intercept, type Repeater, type Status } from './api'
 import { HistoryPage } from './HistoryPage'
 import { InterceptPage } from './InterceptPage'
-import { useLive, useLiveData, type Connection } from './live'
+import { useAction, useLive, useLiveData, type Connection } from './live'
+import { RepeaterPage } from './RepeaterPage'
 
 const CONNECTION: Record<Connection, string> = {
   connecting: 'Connecting',
@@ -11,13 +12,22 @@ const CONNECTION: Record<Connection, string> = {
   'signed-out': 'Signed out',
 }
 const NOTHING_HELD: Intercept = { enabled: false, responses: false, held: [] }
+const NO_TABS: Repeater = { tabs: [], webSocketTabs: 0 }
 
 export function App() {
-  const [page, setPage] = useState<'history' | 'intercept'>('history')
+  const [page, setPage] = useState<'history' | 'intercept' | 'repeater'>('history')
+  const [tab, setTab] = useState<number | null>(null)
+  const [failure, act] = useAction()
   const live = useLive()
   const status = useStatus(live.connection)
   // Asked for on every page, so a held request is never out of sight.
   const { data: intercept, problem } = useLiveData(live, 'intercept', getIntercept, NOTHING_HELD)
+  const { data: repeater } = useLiveData(live, 'repeater', getRepeater, NO_TABS)
+
+  const repeat = async (from?: number) => {
+    setTab(await newRepeaterTab(from))
+    setPage('repeater')
+  }
 
   if (live.connection === 'signed-out') {
     return (
@@ -40,6 +50,9 @@ export function App() {
             Intercept
             {intercept.held.length > 0 ? <span className="badge">{intercept.held.length}</span> : intercept.enabled && ' (on)'}
           </button>
+          <button type="button" aria-current={page === 'repeater' ? 'page' : undefined} onClick={() => setPage('repeater')}>
+            Repeater
+          </button>
         </nav>
         {status && <span className="quiet">{status.project ?? 'Temporary project'}</span>}
         <span className="grow" />
@@ -53,12 +66,20 @@ export function App() {
           {CONNECTION[live.connection]}
         </span>
       </header>
+      {failure && (
+        <p className="note" role="alert">
+          {failure}
+        </p>
+      )}
       {/* Hidden and not removed, so a filter, a place in the list and a half-edited message are there on return. */}
       <div className="page" hidden={page !== 'history'}>
-        <HistoryPage live={live} status={status} />
+        <HistoryPage live={live} status={status} onRepeat={(number) => act(repeat(number))} />
       </div>
       <div className="page" hidden={page !== 'intercept'}>
         <InterceptPage intercept={intercept} problem={problem} />
+      </div>
+      <div className="page" hidden={page !== 'repeater'}>
+        <RepeaterPage repeater={repeater} selected={tab} onSelect={setTab} onNew={() => act(repeat())} />
       </div>
     </div>
   )

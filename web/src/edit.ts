@@ -27,6 +27,14 @@ export function toEditable(bytes: Uint8Array): Editable {
   return { text: original.replace(ENDING, '\n'), original, utf8 }
 }
 
+/**
+ * The message after the text box changed. Following each change as it is made keeps the line endings of everything
+ * between two edits too, which comparing only the first and the last text cannot.
+ */
+export function retype(from: Editable, text: string): Editable {
+  return { text, original: restoreEndings(from, text), utf8: from.utf8 }
+}
+
 /** The bytes to send for an edited text. Throws when the text has a character the message cannot hold. */
 export function toBytes(from: Editable, edited: string): Uint8Array<ArrayBuffer> {
   const message = restoreEndings(from, edited)

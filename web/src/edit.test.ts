@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { toBytes, toEditable } from './edit.ts'
+import { retype, toBytes, toEditable } from './edit.ts'
 
 const bytes = (s: string) => new Uint8Array(Buffer.from(s, 'latin1'))
 const latin1 = (b: Uint8Array) => Buffer.from(b).toString('latin1')
@@ -50,4 +50,11 @@ test('binary bytes survive an edit beside them', () => {
 test('text outside ASCII is sent as UTF-8', () => {
   const e = toEditable(new TextEncoder().encode('q=สวัสดี'))
   assert.equal(new TextDecoder().decode(toBytes(e, `${e.text}!`)), 'q=สวัสดี!')
+})
+
+test('two edits made one after the other leave what is between them alone', () => {
+  let e = toEditable(bytes('GET /a HTTP/1.1\r\nA: 1\nB: 2\r\nC: 3\r\n\r\nend'))
+  e = retype(e, e.text.replace('/a', '/b'))
+  e = retype(e, e.text.replace('end', 'END'))
+  assert.equal(latin1(toBytes(e, e.text)), 'GET /b HTTP/1.1\r\nA: 1\nB: 2\r\nC: 3\r\n\r\nEND')
 })

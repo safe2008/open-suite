@@ -35,6 +35,8 @@ export interface Filter {
 export interface Message {
   bytes: Uint8Array
   fullLength: number
+  /** Of a Repeater request, to say which one an edit was made to. */
+  revision: number
 }
 
 export type Side = 'request' | 'response'
@@ -92,7 +94,11 @@ export async function getMessage(number: number, side: Side, full: boolean, sign
 
 async function message(response: Response): Promise<Message> {
   const bytes = new Uint8Array(await response.arrayBuffer())
-  return { bytes, fullLength: Number(response.headers.get('X-Full-Length') ?? bytes.length) }
+  return {
+    bytes,
+    fullLength: Number(response.headers.get('X-Full-Length') ?? bytes.length),
+    revision: Number(response.headers.get('X-Revision') ?? 0),
+  }
 }
 
 export async function getIntercept(signal?: AbortSignal): Promise<Intercept> {
@@ -119,4 +125,54 @@ export async function releaseHeld(
 
 export async function releaseAll(how: 'forward' | 'drop'): Promise<void> {
   await ask(`/api/intercept/all/${how}`, { method: 'POST' })
+}
+
+export interface RepeaterTab {
+  id: number
+  title: string
+  host: string
+  port: number
+  secure: boolean
+  /** Moves whenever the request is replaced. */
+  revision: number
+  sending: boolean
+  status: string
+  length: number
+  /** -1 when nothing was answered yet. */
+  millis: number
+  /** Moves whenever the response is replaced. */
+  answers: number
+}
+
+export interface Repeater {
+  tabs: RepeaterTab[]
+  webSocketTabs: number
+}
+
+export async function getRepeater(signal?: AbortSignal): Promise<Repeater> {
+  return (await get('/api/repeater', signal)).json()
+}
+
+export async function getRepeaterMessage(id: number, side: Side, full: boolean, signal?: AbortSignal): Promise<Message> {
+  return message(await get(`/api/repeater/${id}/${side}${full ? '?full=1' : ''}`, signal))
+}
+
+/** Gives the id of the new tab: on an item of the history, or blank. */
+export async function newRepeaterTab(from?: number): Promise<number> {
+  const response = await ask(`/api/repeater${from === undefined ? '' : `?from=${from}`}`, { method: 'POST' })
+  return ((await response.json()) as { id: number }).id
+}
+
+/** Gives the new revision. */
+export async function saveRepeaterRequest(id: number, revision: number, bytes: Uint8Array<ArrayBuffer>): Promise<number> {
+  const response = await ask(`/api/repeater/${id}/request?revision=${revision}`, { method: 'POST', body: bytes })
+  return ((await response.json()) as { revision: number }).revision
+}
+
+export async function changeRepeaterTab(
+  id: number,
+  what: 'send' | 'cancel' | 'close' | 'title' | 'target',
+  query: Record<string, string> = {},
+): Promise<void> {
+  await ask(`/api/repeater/${id}/${what}?${new URLSearchParams(query)}`, { method: 'POST' })
 }

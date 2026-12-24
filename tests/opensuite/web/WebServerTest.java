@@ -96,6 +96,7 @@ public final class WebServerTest {
         history();
         traffic();
         intercept();
+        repeater();
         options();
     }
 
@@ -330,6 +331,36 @@ public final class WebServerTest {
             Expect.equal(post(server, "Cookie: none=1", "/api/intercept?enabled=1", "").status(), 401, "not signed in");
             Expect.equal(post(server, cookie, "/api/intercept?enabled=yes", "").status(), 400, "neither on nor off");
         }));
+    }
+
+    private void repeater() {
+        Harness.test("an item of the history is repeated from the pages, and still there when the project opens again", () -> {
+            Path home = folder();
+            File project = home.resolve("work.osuite").toFile();
+            serving(project, home, (session, server) -> {
+                String cookie = cookie(server);
+                add(session, "/again", 200, "x");
+                int n = session.context().store().get(0).number();
+                int id = JsonValue.parse(post(server, cookie, "/api/repeater?from=" + n, "").body()).get("id").asInt();
+                JsonValue tab = JsonValue.parse(ask(server.port(), "GET", "/api/repeater", cookie).body()).get("tabs").at(0);
+                Expect.equal(tab.get("host").asString() + ":" + tab.get("port").asInt(), "shop.test:80", "its target");
+                String at = "/api/repeater/" + id;
+                Expect.isTrue(ask(server.port(), "GET", at + "/request", cookie).body().startsWith("GET /again "), "its request");
+                Expect.equal(post(server, cookie, at + "/request?revision=" + tab.get("revision").asInt(), "GET /edited HTTP/1.1\r\n\r\n").status(), 200, "edited");
+                Expect.equal(post(server, cookie, at + "/request?revision=" + tab.get("revision").asInt(), "late").status(), 409, "a late edit");
+                Expect.equal(post(server, cookie, at + "/title?title=login%20%26%20pay", "").status(), 200, "named");
+                for (String wrong : new String[]{"/target?host=a%2Fb&port=80", "/target?host=a%2520b&port=80", "/target?host=a&port=0", "/title?title=", "/send?mode=3", "/explode"})
+                    Expect.equal(post(server, cookie, at + wrong, "").status(), 400, wrong);
+                Expect.equal(post(server, cookie, "/api/repeater?from=999999", "").status(), 404, "an item that is not there");
+                Expect.equal(post(server, cookie, "/api/repeater/77/send", "").status(), 409, "a tab that is not there");
+            });
+            serving(project, home, (session, server) -> {
+                String cookie = cookie(server);
+                JsonValue tab = JsonValue.parse(ask(server.port(), "GET", "/api/repeater", cookie).body()).get("tabs").at(0);
+                Expect.equal(tab.get("title").asString(), "login & pay", "its name");
+                Expect.isTrue(ask(server.port(), "GET", "/api/repeater/" + tab.get("id").asInt() + "/request", cookie).body().startsWith("GET /edited "), "its edit");
+            });
+        });
     }
 
     private static void waitForEvent(BufferedReader lines) throws Exception {

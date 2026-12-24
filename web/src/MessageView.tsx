@@ -1,21 +1,25 @@
-import { useEffect, useState } from 'react'
-import { getMessage, type Entry, type Message, type Side } from './api'
+import { useEffect, useState, type ReactNode } from 'react'
+import type { Message } from './api'
 
 interface Props {
-  entry: Entry
-  side: Side
+  title: string
+  /** Asked again whenever it is another function, so it has to be memoised. */
+  load: (full: boolean, signal: AbortSignal) => Promise<Message>
+  /** What is said when there are no bytes. */
+  empty: string
+  note?: string
+  /** What goes beside the title. */
+  children?: ReactNode
 }
 
-export function MessageView({ entry, side }: Props) {
+export function MessageView({ title, load, empty, note, children }: Props) {
   const [message, setMessage] = useState<Message | null>(null)
   const [problem, setProblem] = useState('')
   const [full, setFull] = useState(false)
-  const { number, status, length } = entry
 
-  // The status and length are here because a response arrives after its row does.
   useEffect(() => {
     const abort = new AbortController()
-    getMessage(number, side, full, abort.signal)
+    load(full, abort.signal)
       .then((m) => {
         setMessage(m)
         setProblem('')
@@ -24,13 +28,16 @@ export function MessageView({ entry, side }: Props) {
         if (!abort.signal.aborted) setProblem(e.message)
       })
     return () => abort.abort()
-  }, [number, side, full, status, length])
+  }, [load, full])
 
-  const empty = side === 'response' ? entry.error || 'No response yet.' : 'No request was recorded.'
   return (
-    <section className="message" aria-label={side}>
-      <h2>{side === 'request' ? 'Request' : 'Response'}</h2>
-      {side === 'response' && entry.note && <p className="note">{entry.note}</p>}
+    <section className="message" aria-label={title}>
+      <div className="title">
+        <h2>{title}</h2>
+        <span className="grow" />
+        {children}
+      </div>
+      {note && <p className="note">{note}</p>}
       {problem && <p className="note">{problem}</p>}
       {message && message.bytes.length === 0 && <p className="note">{empty}</p>}
       {message && message.bytes.length > 0 && <pre tabIndex={0}>{shown(message.bytes)}</pre>}

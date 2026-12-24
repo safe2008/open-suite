@@ -90,7 +90,7 @@ test('traffic through the proxy shows up live, can be read, and is there after a
   const first = await start()
   await page.goto(first.link)
   await expect(page).toHaveURL(/\/$/)
-  await expect(page.getByRole('status')).toHaveText('Live')
+  await expect(page.getByText('Live', { exact: true })).toBeVisible()
   await expect(page.getByText('No traffic yet.')).toBeVisible()
 
   // No reload from here on: the rows have to arrive by themselves.
@@ -102,8 +102,8 @@ test('traffic through the proxy shows up live, can be read, and is there after a
   await expect(rows.first()).toContainText('404')
 
   await rows.nth(1).click()
-  await expect(page.getByRole('region', { name: 'request' })).toContainText('GET /hello HTTP/1.1')
-  await expect(page.getByRole('region', { name: 'response' })).toContainText("<script>document.title='run'</script>")
+  await expect(page.getByRole('region', { name: 'Request' })).toContainText('GET /hello HTTP/1.1')
+  await expect(page.getByRole('region', { name: 'Response' })).toContainText("<script>document.title='run'</script>")
   await expect(page).toHaveTitle('Open Suite')
 
   await page.getByLabel('Status').selectOption('4')
@@ -146,7 +146,6 @@ test('a request is held, edited in one tab and gone from the other', async ({ pa
   await page.getByRole('button', { name: /^Intercept\s*2$/ }).click()
   await held.filter({ hasText: '/secret' }).getByRole('button').click()
   await expect(message).toHaveValue(/^GET \/changed /)
-  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT })
   await page.getByRole('button', { name: 'Forward edited' }).click()
 
   expect(await answer).toContain('page /changed')
@@ -155,4 +154,48 @@ test('a request is held, edited in one tab and gone from the other', async ({ pa
   await other.getByRole('button', { name: 'Forward all' }).click()
   expect(await second).toContain('page /second')
   await expect(page.getByText('Waiting for a request.')).toBeVisible()
+})
+
+test('a request is repeated with an edit, in step with another window, and kept', async ({ page, context }) => {
+  const first = await start()
+  await visit(first.proxyPort, '/item')
+  await page.goto(first.link)
+  await page.locator('tbody tr', { hasText: '/item' }).first().click()
+  await page.getByRole('button', { name: 'Send to Repeater' }).click()
+
+  const request = page.getByLabel('Request to send')
+  const result = page.getByLabel('Result')
+  const response = page.locator('.exchange').getByRole('region', { name: 'Response' })
+  await expect(request).toHaveValue(/^GET \/item HTTP\/1\.1\n/)
+  // Sent at once after typing: what goes out has to be what is on the screen.
+  await request.fill((await request.inputValue()).replace('/item', '/other'))
+  await request.press('Control+Enter')
+  await expect(result).toContainText('Done')
+  await expect(response).toContainText('page /other')
+
+  const second = await context.newPage()
+  await second.goto(new URL('/', first.link).href)
+  await second.getByRole('button', { name: 'Repeater', exact: true }).click()
+  await expect(second.getByLabel('Request to send')).toHaveValue(/^GET \/other /)
+  await second.getByLabel('Request to send').fill('GET /missing HTTP/1.1\nHost: x\n\n')
+  await expect(request).toHaveValue(/^GET \/missing /)
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(response).toContainText('404 Not Found')
+  await expect(second.locator('.exchange').getByRole('region', { name: 'Response' })).toContainText('404 Not Found')
+
+  await page.getByLabel('Tab name').fill('lookup')
+  await page.getByLabel('Tab name').press('Enter')
+  await expect(page.getByRole('button', { name: 'lookup' })).toBeVisible()
+  await page.getByLabel('Target').fill('not a target')
+  await page.getByLabel('Target').press('Enter')
+  await expect(page.getByRole('alert')).toContainText('Write the target as')
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT })
+
+  await stop()
+  const again = await start()
+  await page.goto(again.link)
+  await page.getByRole('button', { name: 'Repeater', exact: true }).click()
+  await page.getByRole('button', { name: 'lookup' }).click()
+  await expect(request).toHaveValue(/^GET \/missing /)
+  await expect(response).toContainText('404 Not Found')
 })

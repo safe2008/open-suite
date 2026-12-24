@@ -5,6 +5,7 @@ import com.sun.net.httpserver.HttpServer;
 import opensuite.core.Debug;
 import opensuite.core.Json;
 import opensuite.core.LogEntry;
+import opensuite.repeater.RepeaterSession;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -41,7 +42,13 @@ import java.util.regex.Pattern;
  *                                      holdResponse=1 holds the answer to it
  * POST /api/intercept/{id}/drop        end it here
  * POST /api/intercept/all/forward      every held message, and /drop
- * GET /api/events                      Server-Sent Events: "history" or "intercept" whenever that changed
+ * GET /api/repeater                    Repeater's tabs
+ * GET /api/repeater/{id}/request       a tab's bytes, and /response; the first megabyte unless full=1
+ * POST /api/repeater?from=             a new tab, on an item of the history or blank; gives its id
+ * POST /api/repeater/{id}/request?revision=   replace the request with the body, if it is still that revision
+ * POST /api/repeater/{id}/send?mode=   send it over HTTP/1 or 2; also /cancel, /close, /title?title= and
+ *                                      /target?host=&amp;port=&amp;secure=
+ * GET /api/events                      Server-Sent Events: "history", "intercept" or "repeater" whenever that changed
  * GET /api/ca.cer                      the proxy's CA certificate
  * </pre>
  */
@@ -59,6 +66,7 @@ public final class WebServer implements AutoCloseable {
     private static final String JSON = "application/json; charset=utf-8", TEXT = "text/plain; charset=utf-8";
 
     static final int SHOWN_BYTES = 1024 * 1024;
+    private static final Pattern TAB = Pattern.compile("/api/repeater/(\\d{1,18})/([a-z]+)");
     /** The largest edited message taken. */
     private static final int MOST_EDITED_BYTES = 64 * 1024 * 1024;
     private static final int MOST_STREAMS = 32;
@@ -66,6 +74,7 @@ public final class WebServer implements AutoCloseable {
 
     private final WebSession session;
     private final HistoryApi history;
+    private final RepeaterApi repeater;
     private final Changes changes = new Changes();
     private final Semaphore streams = new Semaphore(MOST_STREAMS);
     private final HttpServer server;
@@ -82,10 +91,12 @@ public final class WebServer implements AutoCloseable {
         this.nextLink = nextLink;
         this.session = session;
         this.history = new HistoryApi(session.context().store());
+        this.repeater = new RepeaterApi(session.repeater());
         this.server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 0);
         this.access = new Access(server.getAddress().getPort());
         session.context().store().addListener(changes);
         session.interceptor().onChange(changes::interceptChanged);
+        session.repeater().onChange(changes::repeaterChanged);
         server.setExecutor(threads);
         server.createContext("/", this::handle);
         server.start();
@@ -145,7 +156,9 @@ public final class WebServer implements AutoCloseable {
     private void change(HttpExchange ex, String path) throws IOException {
         Map<String, String> query = query(ex);
         Interceptor interceptor = session.interceptor();
-        Matcher release = RELEASE.matcher(path);
+        Matcher release = RELEASE.matcher(path), tab = TAB.matcher(path);
+        if (path.equals("/api/repeater")) { newTab(ex, query.get("from")); return; }
+        if (tab.matches()) { tab(ex, Long.parseLong(tab.group(1)), tab.group(2), query); return; }
         if (path.equals("/api/intercept")) {
             if (query.containsKey("responses")) interceptor.holdResponses(flag(query, "responses"));
             if (query.containsKey("enabled")) interceptor.hold(flag(query, "enabled"));
@@ -156,8 +169,7 @@ public final class WebServer implements AutoCloseable {
                 long id = Long.parseLong(release.group(1));
                 byte[] edited = null;
                 if (forward && flag(query, "edited")) {
-                    edited = ex.getRequestBody().readNBytes(MOST_EDITED_BYTES + 1);
-                    if (edited.length > MOST_EDITED_BYTES) { error(ex, 413, "The edited message is too large."); return; }
+                    edited = edited(ex);
                     if (edited.length == 0) throw new IllegalArgumentException("The edited message is empty. Drop it instead.");
                 }
                 boolean released = forward ? interceptor.forward(id, edited, flag(query, "holdResponse")) : interceptor.drop(id);
@@ -168,6 +180,40 @@ public final class WebServer implements AutoCloseable {
             return;
         }
         send(ex, 200, JSON, bytes(interceptor.json()));
+    }
+
+    private void newTab(HttpExchange ex, String from) throws IOException {
+        long id;
+        if (from == null) id = session.repeater().addBlank();
+        else {
+            Optional<LogEntry> found = history.find(number(from, "from"));
+            if (found.isEmpty()) { error(ex, 404, "Item " + from + " is no longer in the history."); return; }
+            id = session.repeater().add(found.get().service(), HistoryApi.bytes(found.get(), true));
+        }
+        send(ex, 200, JSON, bytes("{\"id\":" + id + "}"));
+    }
+
+    private void tab(HttpExchange ex, long id, String what, Map<String, String> query) throws IOException {
+        if (what.equals("request")) {
+            long revision = session.repeater().edit(id, number(query.getOrDefault("revision", ""), "revision"), edited(ex));
+            if (revision < 0) error(ex, 409, "This tab was changed or closed in another window.");
+            else send(ex, 200, JSON, bytes("{\"revision\":" + revision + "}"));
+        } else if (repeater.change(id, what, query)) {
+            send(ex, 200, JSON, bytes("{}"));
+        } else {
+            error(ex, 409, "This tab was closed, or is not ready for that.");
+        }
+    }
+
+    private static int number(String given, String name) {
+        try { return Integer.parseInt(given); }
+        catch (NumberFormatException e) { throw new IllegalArgumentException(name + " must be a number"); }
+    }
+
+    private static byte[] edited(HttpExchange ex) throws IOException {
+        byte[] body = ex.getRequestBody().readNBytes(MOST_EDITED_BYTES + 1);
+        if (body.length > MOST_EDITED_BYTES) throw new IllegalArgumentException("The edited message is too large.");
+        return body;
     }
 
     private static boolean flag(Map<String, String> query, String name) {
@@ -184,12 +230,23 @@ public final class WebServer implements AutoCloseable {
             else captured(ex, raw.get(), "held-" + held.group(1));
             return;
         }
+        Matcher tab = TAB.matcher(path);
+        if (tab.matches() && (tab.group(2).equals("request") || tab.group(2).equals("response"))) {
+            Optional<RepeaterSession.Tab> found = session.repeater().tab(Long.parseLong(tab.group(1)));
+            if (found.isEmpty()) error(ex, 404, "This tab was closed.");
+            else {
+                ex.getResponseHeaders().set("X-Revision", String.valueOf(found.get().revision()));
+                captured(ex, tab.group(2).equals("request") ? found.get().request() : found.get().response(), "repeater-" + tab.group(2));
+            }
+            return;
+        }
         Matcher entry = ENTRY.matcher(path);
         if (entry.matches()) { entry(ex, Integer.parseInt(entry.group(1)), entry.group(2)); return; }
         switch (path) {
             case "/api/status" -> send(ex, 200, JSON, bytes(status()));
             case "/api/history" -> send(ex, 200, JSON, bytes(history.list(HistoryApi.Filter.from(query(ex)))));
             case "/api/intercept" -> send(ex, 200, JSON, bytes(session.interceptor().json()));
+            case "/api/repeater" -> send(ex, 200, JSON, bytes(repeater.json()));
             case "/api/events" -> events(ex);
             case "/api/ca.cer" -> certificate(ex);
             case "/" -> page(ex, "/index.html");
@@ -246,11 +303,12 @@ public final class WebServer implements AutoCloseable {
             OutputStream out = ex.getResponseBody();
             // Sent at once, so a tab that lost the connection catches up on what it missed.
             Changes.Stamps seen = changes.stamps();
-            write(out, event("history") + event("intercept"));
+            write(out, event("history") + event("intercept") + event("repeater"));
             while (true) {
                 Changes.Stamps now = changes.await(seen, KEEP_ALIVE_MILLIS);
                 String said = (now.history() == seen.history() ? "" : event("history"))
-                        + (now.intercept() == seen.intercept() ? "" : event("intercept"));
+                        + (now.intercept() == seen.intercept() ? "" : event("intercept"))
+                        + (now.repeater() == seen.repeater() ? "" : event("repeater"));
                 write(out, said.isEmpty() ? ": still here\n\n" : said);
                 seen = now;
                 Thread.sleep(LEAST_GAP_MILLIS);
