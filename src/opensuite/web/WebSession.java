@@ -5,6 +5,7 @@ import opensuite.core.ProjectOptions;
 import opensuite.core.Debug;
 import opensuite.core.SuiteContext;
 import opensuite.proxy.ProxyListener;
+import opensuite.proxy.ProxyOption;
 import opensuite.proxy.ProxyServer;
 import opensuite.repeater.RepeaterSession;
 import opensuite.ui.StateIO;
@@ -71,6 +72,7 @@ public final class WebSession implements AutoCloseable {
 
     /** The project's own proxy settings, as the desktop's Proxy tool applies them. */
     private void applySettings() {
+        ProxyOption.applyAll(ctx.settings(), proxy);
         proxy.unpackGzip = ctx.settings().getBool("http.unpackGzip", true);
         // With no scope, "do not record what is out of scope" would record nothing.
         proxy.logOutOfScope = ctx.scope().isEmpty() || ProjectOptions.logOutOfScope(ctx.settings());

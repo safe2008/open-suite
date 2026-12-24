@@ -65,12 +65,8 @@ final class HistoryApi {
         return "{\"total\":" + total + ",\"matched\":" + matched + ",\"entries\":[" + rows + "]}";
     }
 
-    /** The entry with this number; the numbers rise, but an entry can have been removed. */
-    Optional<LogEntry> find(int number) {
-        List<LogEntry> all = store.all();
-        for (int i = all.size() - 1; i >= 0; i--) if (all.get(i).number() == number) return Optional.of(all.get(i));
-        return Optional.empty();
-    }
+    /** The entry with this number, unless it was removed. */
+    Optional<LogEntry> find(int number) { return Optional.ofNullable(store.withNumber(number)); }
 
     /** The bytes of one side of an exchange, or empty when there are none (no answer came). */
     static byte[] bytes(LogEntry e, boolean request) {

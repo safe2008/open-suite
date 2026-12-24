@@ -2,7 +2,7 @@ import react from '@vitejs/plugin-react'
 import { defineConfig, type ProxyOptions } from 'vite'
 
 // "npm run dev" serves the pages from here and passes everything else on to a running ./run-web.sh.
-const HOST = '127.0.0.1' // the Web App's own, so the cookie of its sign-in link counts here too
+const HOST = '127.0.0.1'
 const DEV = `http://${HOST}:5173`
 const APP = `http://${HOST}:${process.env.OPEN_SUITE_PORT ?? 8090}`
 
@@ -27,6 +27,6 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     cors: false,
-    proxy: { '/api': toApp, '/login': toApp },
+    proxy: { '/api': toApp },
   },
 })

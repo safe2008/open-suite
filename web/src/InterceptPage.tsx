@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getHeld, releaseAll, releaseHeld, setIntercept, type Held, type Intercept } from './api'
-import { toBytes, toEditable, type Editable } from './edit'
+import { retype, toBytes, toEditable, type Editable } from './edit'
 import { useAction } from './live'
 
 interface Props {
@@ -9,11 +9,11 @@ interface Props {
 }
 
 export function InterceptPage({ intercept, problem }: Props) {
-  const { enabled, responses, held } = intercept
+  const { enabled, requests, responses, held } = intercept
   const [selected, setSelected] = useState<number | null>(null)
   const [failure, act] = useAction()
   // By message, so looking at another one does not lose what was typed.
-  const [drafts, setDrafts] = useState<Record<number, string>>({})
+  const [drafts, setDrafts] = useState<Record<number, Editable>>({})
   const current = held.find((h) => h.id === selected) ?? held.at(0)
 
   return (
@@ -23,8 +23,12 @@ export function InterceptPage({ intercept, problem }: Props) {
           {enabled ? 'Intercept is on' : 'Intercept is off'}
         </button>
         <label>
+          <input type="checkbox" checked={requests} onChange={(e) => act(setIntercept({ requests: e.target.checked }))} />
+          Hold requests
+        </label>
+        <label>
           <input type="checkbox" checked={responses} onChange={(e) => act(setIntercept({ responses: e.target.checked }))} />
-          Hold responses too
+          Hold responses
         </label>
         <span className="grow" />
         <button type="button" disabled={held.length === 0} onClick={() => act(releaseAll('forward'))}>
@@ -56,7 +60,7 @@ export function InterceptPage({ intercept, problem }: Props) {
             key={current.id}
             held={current}
             draft={drafts[current.id]}
-            onDraft={(text) => setDrafts((now) => ({ ...now, [current.id]: text }))}
+            onDraft={(draft) => setDrafts((now) => ({ ...now, [current.id]: draft }))}
             onAct={act}
           />
         </main>
@@ -64,7 +68,9 @@ export function InterceptPage({ intercept, problem }: Props) {
         <main>
           <p className="empty">
             {enabled
-              ? 'Waiting for a request. Images, styles and scripts are let through.'
+              ? requests || responses
+                ? `Waiting for a ${requests ? 'request' : 'response'}. Images, styles and scripts are let through.`
+                : 'Neither requests nor responses are held. Choose which above.'
               : 'Turn intercept on to hold requests here before they are sent, so you can read, edit, forward or drop them.'}
           </p>
         </main>
@@ -75,8 +81,8 @@ export function InterceptPage({ intercept, problem }: Props) {
 
 interface EditorProps {
   held: Held
-  draft: string | undefined
-  onDraft: (text: string) => void
+  draft: Editable | undefined
+  onDraft: (draft: Editable) => void
   onAct: (action: Promise<void>) => void
 }
 
@@ -96,12 +102,12 @@ function Editor({ held, draft, onDraft, onAct }: EditorProps) {
     // Once per message: the held bytes never change.
   }, [held.id])
 
-  const text = draft ?? message?.text ?? ''
-  const edited = message !== null && draft !== undefined && draft !== message.text
+  const shown = draft ?? message
+  const edited = message !== null && draft !== undefined && draft.text !== message.text
 
   const forward = async () => {
     // Unedited, the message goes on as the proxy has it, and not by way of this page.
-    await releaseHeld(held.id, 'forward', { holdResponse, edited: edited ? toBytes(message, text) : undefined })
+    await releaseHeld(held.id, 'forward', { holdResponse, edited: edited ? toBytes(draft, draft.text) : undefined })
   }
 
   return (
@@ -128,8 +134,8 @@ function Editor({ held, draft, onDraft, onAct }: EditorProps) {
         autoCapitalize="off"
         autoCorrect="off"
         readOnly={!message?.whole}
-        value={text}
-        onChange={(e) => onDraft(e.target.value)}
+        value={shown?.text ?? ''}
+        onChange={(e) => shown && onDraft(retype(shown, e.target.value))}
       />
     </section>
   )

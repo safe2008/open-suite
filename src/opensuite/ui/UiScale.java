@@ -79,6 +79,9 @@ public final class UiScale {
      * The image itself is started again instead: it makes a mount of its own, and its start
      * script works out the scale and the memory limit from the settings as on any start.
      */
+    /** Tells the next copy to wait for this one to give up the project. */
+    private static final String RESTARTED = "-D" + opensuite.core.ProjectLock.RESTART_PROPERTY + "=true";
+
     /**
      * The packaged launcher sets this for itself before it loads Java. A launcher that finds it
      * already set takes its arguments for Java's own and reads no settings of the package: a copy
@@ -97,7 +100,7 @@ public final class UiScale {
         ProcessBuilder pb = new ProcessBuilder(cmd).inheritIO();
         java.util.Map<String, String> env = pb.environment();
         String opts = withoutOwnScale(env.get("JAVA_TOOL_OPTIONS"));
-        if (opts.isEmpty()) env.remove("JAVA_TOOL_OPTIONS"); else env.put("JAVA_TOOL_OPTIONS", opts);
+        env.put("JAVA_TOOL_OPTIONS", (opts.isEmpty() ? "" : opts + " ") + RESTARTED);
         // What the first start set for its own mount means nothing to the next one.
         for (String k : new String[]{"APPDIR", "ARGV0", "OWD", LAUNCHER_MARK}) env.remove(k);
         pb.start();
@@ -168,7 +171,7 @@ public final class UiScale {
             pb.environment().remove(LAUNCHER_MARK);
             // On a Mac the scale is applied to the font size instead (Theme.baseFontSize).
             String opts = ((Math.abs(s - 1.0) > 0.001 || chosen()) && !opensuite.core.Os.MAC ? "-Dsun.java2d.uiScale=" + s + " " : "")
-                    + "-Dopensuite.scaled=" + s;
+                    + "-Dopensuite.scaled=" + s + " " + RESTARTED;
             // The memory limit too, for a launcher that cannot read it itself (the macOS app).
             int mb = opensuite.core.Launch.memoryFileMb();
             if (mb > 0) opts += " -Xmx" + mb + "m";

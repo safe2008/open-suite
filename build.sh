@@ -29,12 +29,15 @@ mkdir -p build/opensuite/intruder/lists
 cp src/opensuite/intruder/lists/*.txt build/opensuite/intruder/lists/
 mkdir -p build/opensuite/proxy/addons
 cp -r src/opensuite/proxy/addons/. build/opensuite/proxy/addons/
-# The Web App's pages. Only building them needs Node; without it the desktop is built as always.
+# The Web App's pages. Only building them needs Node; without it, or when that fails, the desktop is built as always.
 if command -v npm >/dev/null 2>&1; then
     echo "Building the Web App's pages..."
-    (cd web && { [ -d node_modules ] || npm ci --no-audit --no-fund; } && npm run --silent build)
-    mkdir -p build/opensuite/web/static
-    cp -r web/dist/. build/opensuite/web/static/
+    if (cd web && { [ -d node_modules ] || npm ci --no-audit --no-fund; } && npm run --silent build); then
+        mkdir -p build/opensuite/web/static
+        cp -r web/dist/. build/opensuite/web/static/
+    else
+        echo "The Web App's pages could not be built, so the Web App is left out of this build. It needs Node 22.12 or newer." >&2
+    fi
 else
     echo "Node was not found, so the Web App is left out of this build." >&2
 fi

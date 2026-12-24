@@ -59,6 +59,18 @@ public final class ProjectLockTest {
             Expect.isFalse(refused(project), "free once the other is gone, though it was killed");
         }));
 
+        Harness.test("after a restart the project is waited for, once", () -> inFolder(project -> {
+            Process other = holdElsewhere(project);
+            Thread.ofVirtual().start(() -> {
+                try { Thread.sleep(4000); } catch (InterruptedException e) { return; }
+                other.destroyForcibly();   // as long as the scan engine can take to stop, and longer than anyone else waits
+            });
+            System.setProperty(ProjectLock.RESTART_PROPERTY, "true");
+            try (ProjectLock lock = ProjectLock.acquire(project)) {
+                Expect.isTrue(System.getProperty(ProjectLock.RESTART_PROPERTY) == null, "the next project is not waited for that long");
+            } finally { other.destroyForcibly().waitFor(); }
+        }));
+
         Harness.test("opening a project another process has open leaves the file as it was", () -> inFolder(project -> {
             SuiteContext ctx = new SuiteContext();
             StateIO.bindNew(ctx, project, StateIO.SaveOptions.fromSettings(ctx));

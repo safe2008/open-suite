@@ -567,7 +567,11 @@ public class SuiteFrame extends JFrame implements ToolHost {
             return;
         }
         try {
-            if (current.exists()) java.nio.file.Files.move(current.toPath(), target.toPath());
+            // The new name is held before the file has it, so that no other Open Suite can open it in between.
+            opensuite.core.ProjectLock lock = opensuite.core.ProjectLock.acquire(target);
+            try { if (current.exists()) java.nio.file.Files.move(current.toPath(), target.toPath()); }
+            catch (java.io.IOException e) { lock.close(); throw e; }
+            ctx.holdProject(lock);
             ctx.setProjectFile(target);
             RecentProjects.record(RecentProjects.baseName(target), target);
             ctx.alert("suite", "Project renamed to " + target.getName());

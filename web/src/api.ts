@@ -1,6 +1,10 @@
+import { sessionKey } from './session'
+
 export interface Status {
   project: string | null
   proxyPort: number
+  /** Whether the project's Proxy settings let traffic into the history. */
+  recording: boolean
 }
 
 export interface Entry {
@@ -64,6 +68,7 @@ export interface Held {
 
 export interface Intercept {
   enabled: boolean
+  requests: boolean
   responses: boolean
   /** Oldest first. */
   held: Held[]
@@ -72,7 +77,7 @@ export interface Intercept {
 const get = (path: string, signal?: AbortSignal) => ask(path, { signal })
 
 async function ask(path: string, options: RequestInit): Promise<Response> {
-  const response = await fetch(path, options)
+  const response = await fetch(path, { ...options, headers: { 'X-Open-Suite-Key': sessionKey() } })
   if (response.ok) return response
   const body: unknown = await response.json().catch(() => null)
   const said = body && typeof body === 'object' && 'error' in body ? String(body.error) : `Open Suite answered ${response.status}.`
@@ -86,6 +91,16 @@ export async function getStatus(signal?: AbortSignal): Promise<Status> {
 export async function getHistory(filter: Filter, limit: number, signal?: AbortSignal): Promise<History> {
   const query = new URLSearchParams({ ...filter, limit: String(limit) })
   return (await get(`/api/history?${query}`, signal)).json()
+}
+
+/** Null when it was removed. */
+export async function getEntry(number: number, signal?: AbortSignal): Promise<Entry | null> {
+  try {
+    return await (await get(`/api/history/${number}`, signal)).json()
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return null
+    throw e
+  }
 }
 
 export async function getMessage(number: number, side: Side, full: boolean, signal?: AbortSignal): Promise<Message> {
@@ -109,7 +124,7 @@ export async function getHeld(id: number, signal?: AbortSignal): Promise<Message
   return message(await get(`/api/intercept/${id}`, signal))
 }
 
-export async function setIntercept(change: { enabled?: boolean; responses?: boolean }): Promise<void> {
+export async function setIntercept(change: { enabled?: boolean; requests?: boolean; responses?: boolean }): Promise<void> {
   const query = new URLSearchParams(Object.entries(change).map(([name, on]) => [name, on ? '1' : '0']))
   await ask(`/api/intercept?${query}`, { method: 'POST' })
 }

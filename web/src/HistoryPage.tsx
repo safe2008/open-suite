@@ -1,5 +1,5 @@
 import { useCallback, useState } from 'react'
-import { getHistory, getMessage, type Entry, type Filter, type History, type Status } from './api'
+import { getEntry, getHistory, getMessage, type Entry, type Filter, type History, type Status } from './api'
 import { HistoryTable } from './HistoryTable'
 import { useLiveData, type Live } from './live'
 import { MessageView } from './MessageView'
@@ -23,7 +23,10 @@ export function HistoryPage({ live, status, onRepeat }: Props) {
   const [selected, setSelected] = useState<number | null>(null)
   const load = useCallback((signal: AbortSignal) => getHistory(filter, limit, signal), [filter, limit])
   const { data: history, problem } = useLiveData(live, 'history', load, EMPTY)
-  const entry = history.entries.find((e) => e.number === selected)
+  // Asked for by itself, so that it stays while newer traffic pushes it out of the list.
+  const loadChosen = useCallback(async (signal: AbortSignal) => (selected === null ? null : getEntry(selected, signal)), [selected])
+  const { data: chosen } = useLiveData<Entry | null>(live, 'history', loadChosen, null)
+  const entry = history.entries.find((e) => e.number === selected) ?? (chosen?.number === selected ? chosen : null)
 
   const narrow = (part: Partial<Filter>) => {
     setFilter((now) => ({ ...now, ...part }))
@@ -59,6 +62,7 @@ export function HistoryPage({ live, status, onRepeat }: Props) {
         </span>
       </form>
       {problem && <p className="note">{problem}</p>}
+      {status && !status.recording && <p className="note">This project's Proxy settings keep traffic out of the history.</p>}
 
       <main className={entry ? 'split' : ''}>
         <div className="list">

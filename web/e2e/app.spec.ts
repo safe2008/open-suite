@@ -92,7 +92,7 @@ test('traffic through the proxy shows up live, can be read, and is there after a
 
   const first = await start()
   await page.goto(first.link)
-  await expect(page).toHaveURL(/\/$/)
+  await expect(page).toHaveURL(/\/$/) // the link is out of the address
   await expect(page.getByText('Live', { exact: true })).toBeVisible()
   await expect(page.getByText('No traffic yet.')).toBeVisible()
 
@@ -239,4 +239,36 @@ test("the frame is the desktop's: menus, tabs, themes and the status bar", async
   await page.keyboard.press('Escape')
   await expect(page.getByRole('button', { name: 'Open Suite', exact: true })).toBeFocused()
   expect(refused).toEqual([])
+})
+
+test('more tabs than a browser has connections all keep working', async ({ page, context }) => {
+  const { link, proxyPort } = await start()
+  await page.goto(link)
+  await expect(page.getByText('Live', { exact: true })).toBeVisible()
+  expect(await context.cookies()).toEqual([]) // one would be sent to every port of this computer
+  const others = []
+  for (let i = 0; i < 7; i++) {
+    const other = await context.newPage()
+    await other.goto(new URL('/', link).href)
+    others.push(other)
+  }
+  const last = others.at(-1)!
+  await expect(last.getByText('Live', { exact: true })).toBeVisible()
+  await visit(proxyPort, '/for-everyone')
+  for (const tab of [page, ...others]) await expect(tab.locator('tbody tr', { hasText: '/for-everyone' }).first()).toBeVisible()
+
+  // The first tab was the one reading for all; another has to take over.
+  await page.close()
+  await visit(proxyPort, '/after-it-closed')
+  await expect(last.locator('tbody tr', { hasText: '/after-it-closed' }).first()).toBeVisible()
+})
+
+test('a chosen item stays open while newer traffic pushes it out of the list', async ({ page }) => {
+  const { link, proxyPort } = await start()
+  await visit(proxyPort, '/chosen')
+  await page.goto(link)
+  await page.locator('tbody tr', { hasText: '/chosen' }).first().click()
+  await page.getByLabel('Filter by address').fill('nothing-like-it')
+  await expect(page.locator('tbody tr')).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Request' })).toContainText('GET /chosen')
 })

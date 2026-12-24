@@ -6,6 +6,7 @@ import opensuite.core.Settings;
 import opensuite.proxy.InterceptQueue;
 import opensuite.proxy.InterceptQueue.Action;
 import opensuite.proxy.InterceptQueue.Pending;
+import opensuite.proxy.ProxyOption;
 import opensuite.proxy.ProxyServer;
 
 import java.util.HashMap;
@@ -19,9 +20,6 @@ import java.util.Optional;
  */
 final class Interceptor {
 
-    /** Kept where the desktop's Proxy settings keep it, so a project holds responses the same way in both. */
-    private static final String RESPONSES = "proxy.opt.interceptResponses";
-
     private final ProxyServer proxy;
     private final InterceptQueue queue;
     private final Settings settings;
@@ -34,7 +32,6 @@ final class Interceptor {
         this.proxy = proxy;
         this.queue = proxy.interceptQueue();
         this.settings = settings;
-        proxy.interceptResponses = settings.getBool(RESPONSES, false);
         queue.setPresenter(held -> {
             // One that was on its way into the queue when holding was switched off would wait there unseen.
             if (!proxy.interceptingEnabled && !held.isEmpty()) queue.releaseAll();
@@ -52,9 +49,14 @@ final class Interceptor {
         onChange.run();
     }
 
-    void holdResponses(boolean on) {
-        proxy.interceptResponses = on;
-        settings.setBool(RESPONSES, on);
+    void holdRequests(boolean on) { set(ProxyOption.INTERCEPT_REQUESTS, on); }
+
+    void holdResponses(boolean on) { set(ProxyOption.INTERCEPT_RESPONSES, on); }
+
+    /** Kept in the desktop's Proxy settings, so a project holds the same messages in both. */
+    private void set(ProxyOption option, boolean on) {
+        option.apply(proxy, on);
+        settings.setBool(option.key, on);
         onChange.run();
     }
 
@@ -82,7 +84,7 @@ final class Interceptor {
     String json() {
         StringBuilder held = new StringBuilder();
         numbered().forEach((p, id) -> held.append(held.isEmpty() ? "" : ",").append(row(id, p)));
-        return "{\"enabled\":" + proxy.interceptingEnabled + ",\"responses\":" + proxy.interceptResponses + ",\"held\":[" + held + "]}";
+        return "{\"enabled\":" + proxy.interceptingEnabled + ",\"requests\":" + proxy.interceptRequests + ",\"responses\":" + proxy.interceptResponses + ",\"held\":[" + held + "]}";
     }
 
     private static String row(long id, Pending p) {

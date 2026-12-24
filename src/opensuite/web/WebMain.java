@@ -5,15 +5,18 @@ import opensuite.core.Launch;
 import opensuite.core.Migration;
 import opensuite.core.NetworkConfig;
 import opensuite.core.Os;
+import opensuite.core.PrivateFiles;
 import opensuite.core.Settings;
 import opensuite.proxy.ProxyServer;
 import opensuite.ui.StateIO;
-import opensuite.ui.WebLinks;
 
 import java.io.File;
 import java.io.IOException;
 import java.net.BindException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.prefs.BackingStoreException;
 import java.util.prefs.Preferences;
 
@@ -70,7 +73,7 @@ public final class WebMain {
     public static void main(String[] args) {
         System.setProperty("java.awt.headless", "true");
         String usage = USAGE.formatted(DEFAULT_PORT, ProxyServer.defaultPort());
-        if (java.util.List.of(args).contains("--help")) { System.out.print(usage); return; }
+        if (List.of(args).contains("--help")) { System.out.print(usage); return; }
         Options options;
         try { options = Options.parse(args); }
         catch (IllegalArgumentException e) {
@@ -94,22 +97,26 @@ public final class WebMain {
     }
 
     private static void start(Options options) throws Exception {
-        WebSession session = new WebSession(Path.of(System.getProperty("user.home"), ".opensuite"), options.project(), options.proxyPort());
+        Path home = Path.of(System.getProperty("user.home"), ".opensuite"), opener = home.resolve("open-web-app-" + ProcessHandle.current().pid() + ".html");
+        WebSession session = new WebSession(home, options.project(), options.proxyPort());
         WebServer server;
         try { server = new WebServer(session, options.port(),
-                    next -> System.out.println("Signed in. For another browser, open: " + next)); }
+                    next -> {
+                        forget(opener);
+                        System.out.println("Signed in. For another browser, open: " + next);
+                    }); }
         catch (BindException e) {
             session.close();
             throw new IOException("port " + options.port() + " is in use. Choose another with --port.", e);
         }
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> stop(session, server), "web-stop"));
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> { forget(opener); stop(session, server); }, "web-stop"));
 
         System.out.println("Project: " + (options.project() == null ? "temporary, gone when Open Suite stops" : options.project()));
         System.out.println(session.proxyPort() > 0 ? "Proxy:   127.0.0.1:" + session.proxyPort() : "Proxy:   could not start");
         String link = server.loginUrl();
         System.out.println("Web App: " + link);
         System.out.println("Press Ctrl+C to save and stop.");
-        if (options.open()) openBrowser(link);
+        if (options.open()) openBrowser(opener, link);
         Thread.currentThread().join();
     }
 
@@ -124,10 +131,25 @@ public final class WebMain {
         catch (BackingStoreException e) { Debug.error("could not write the settings", e); }
     }
 
-    private static void openBrowser(String link) {
-        // Java's own way of opening a browser needs a display, which this process goes without.
-        if (!Os.WINDOWS) { WebLinks.launch(link); return; }
-        try { new ProcessBuilder("rundll32", "url.dll,FileProtocolHandler", link).start(); }
-        catch (IOException e) { Debug.log("could not open a browser: " + e); }
+    /**
+     * Open the link by way of a file only this account can read. Every account can see the command line of a program, so
+     * the link itself must not be on one: whoever used it first would be signed in.
+     */
+    private static void openBrowser(Path opener, String link) {
+        try {
+            PrivateFiles.writeBytes(opener, ("<!doctype html><meta charset=\"utf-8\"><title>Open Suite</title>"
+                    + "<meta http-equiv=\"refresh\" content=\"0; url=" + link + "\">").getBytes(StandardCharsets.UTF_8));
+            String file = opener.toUri().toString();
+            new ProcessBuilder(Os.WINDOWS ? List.of("rundll32", "url.dll,FileProtocolHandler", file)
+                    : List.of(Os.MAC ? "open" : "xdg-open", file)).start();
+        } catch (IOException e) {
+            Debug.log("could not open a browser: " + e);
+        }
+    }
+
+    /** Its link has been used, or is of no more use. */
+    private static void forget(Path opener) {
+        try { Files.deleteIfExists(opener); }
+        catch (IOException e) { Debug.log("could not remove " + opener + ": " + e); }
     }
 }

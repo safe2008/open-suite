@@ -149,9 +149,9 @@ Building its pages needs [Node](https://nodejs.org) 22.12 or newer.
 It prints a link that signs your browser in once. A project is open in one Open Suite at a time, the desktop
 application or the Web App. After `./test.sh` and `./build.sh`, `npm run e2e` in `web/` tests it in Chrome; `npm test` there tests the pages' own logic.
 
-To work on the pages, leave `./run-web.sh` running, sign in with its link, then start `npm run dev` in `web/` and open
-http://127.0.0.1:5173 in the same browser: a change shows as soon as it is saved. If the Web App is on another port, name
-it in `OPEN_SUITE_PORT`.
+To work on the pages, leave `./run-web.sh --no-open` running, start `npm run dev` in `web/`, and open the sign-in link with
+the port changed to 5173: a change shows as soon as it is saved. If the Web App is on another port, name it in
+`OPEN_SUITE_PORT`.
 
 ## Contributing
 

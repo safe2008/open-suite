@@ -3,7 +3,8 @@ import { getIntercept, getRepeater, getStatus, newRepeaterTab, type Intercept, t
 import { HistoryPage } from './HistoryPage'
 import { Gear, Globe, Terminal } from './icons'
 import { InterceptPage } from './InterceptPage'
-import { useAction, useLive, useLiveData, type Connection } from './live'
+import { useAction, useLive, useLiveData } from './live'
+import type { Connection } from './events'
 import { MenuBar } from './MenuBar'
 import { menus } from './menus'
 import { RepeaterPage } from './RepeaterPage'
@@ -11,7 +12,7 @@ import { StatusBar } from './StatusBar'
 import { useTheme } from './theme'
 import { PROXY_VIEWS, TOOLS, usePlace, type Place } from './tools'
 
-const NOTHING_HELD: Intercept = { enabled: false, responses: false, held: [] }
+const NOTHING_HELD: Intercept = { enabled: false, requests: true, responses: false, held: [] }
 const NO_TABS: Repeater = { tabs: [], webSocketTabs: 0 }
 /** What has a page. Everything else says that it has none yet. */
 const BUILT: readonly string[] = ['Proxy', 'Repeater', 'Intercept', 'HTTP history']
@@ -36,8 +37,8 @@ export function App() {
   if (live.connection === 'signed-out') {
     return (
       <main className="message-page">
-        <h1>Signed out</h1>
-        <p>Open Suite was started again since this tab was opened. Open the newest link it printed in the terminal.</p>
+        <h1>Not signed in</h1>
+        <p>Open the newest link Open Suite printed in the terminal. Each link works once, and only until Open Suite is started again.</p>
       </main>
     )
   }

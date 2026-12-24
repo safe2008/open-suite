@@ -159,6 +159,12 @@ public class MessageStore {
         return (i >= 0 && i < entries.size()) ? entries.get(i) : null;
     }
 
+    /** The entry with this number, or null; the newest are looked at first, and the list is not copied. */
+    public synchronized LogEntry withNumber(int number) {
+        for (int i = entries.size() - 1; i >= 0; i--) if (entries.get(i).number() == number) return entries.get(i);
+        return null;
+    }
+
     public synchronized void clear() { entries.clear(); auditBytes = 0; }
 
     public void remove(LogEntry e) {

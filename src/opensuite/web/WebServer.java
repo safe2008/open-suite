@@ -34,14 +34,15 @@ import java.util.regex.Pattern;
  * answers nobody {@link Access} does not know. The public REST API is another service and shares nothing with it.
  *
  * <pre>
- * GET /login?token=...                 sign a browser in, once per token
+ * POST /api/login                      the key for the token in the body, once per token; the rest of the API asks for it in
+ *                                      the header {@link Access#KEY_HEADER}
  * GET /api/status                      the project and the proxy
  * GET /api/history?q=&amp;method=&amp;status=&amp;limit=   the newest matching rows of the proxy's history
  * GET /api/history/{number}            one row
  * GET /api/history/{number}/request    its bytes, and /response; the first megabyte unless full=1
  * GET /api/intercept                   whether messages are held, and those that are, oldest first
  * GET /api/intercept/{id}              the bytes of a held message; the first megabyte unless full=1
- * POST /api/intercept?enabled=&amp;responses=   hold requests, and responses too
+ * POST /api/intercept?enabled=&amp;requests=&amp;responses=   hold messages, and which
  * POST /api/intercept/{id}/forward     let it go on; edited=1 sends the body of this request in its place, and
  *                                      holdResponse=1 holds the answer to it
  * POST /api/intercept/{id}/drop        end it here
@@ -56,7 +57,7 @@ import java.util.regex.Pattern;
  * GET /api/issues                      every issue, most serious first
  * GET /api/memory                      the memory in use
  * GET /api/events                      Server-Sent Events: the name of each {@link Changes.Topic} whenever it changed
- * GET /api/ca.cer                      the proxy's CA certificate
+ * GET /api/ca.cer                      the proxy's CA certificate; it is no secret, and a download cannot send the key
  * </pre>
  */
 public final class WebServer implements AutoCloseable {
@@ -154,15 +155,15 @@ public final class WebServer implements AutoCloseable {
 
     private void route(HttpExchange ex) throws IOException {
         String method = ex.getRequestMethod(), path = ex.getRequestURI().getPath();
-        if (!access.fromHere(method, ex.getRequestHeaders())) { error(ex, 403, "This request did not come from the Web App."); return; }
         boolean get = method.equals("GET");
+        if (!access.namesThis(ex.getRequestHeaders())) { error(ex, 403, "This address is not the Web App's."); return; }
         if (!get && !method.equals("POST")) { error(ex, 405, "Only GET and POST are answered here."); return; }
-        if (get && path.equals("/login")) { signIn(ex); return; }
-        if (!access.signedIn(ex.getRequestHeaders())) {
-            if (path.startsWith("/api/")) error(ex, 401, "Not signed in.");
-            else send(ex, 401, TEXT, bytes("Not signed in. Open the link Open Suite printed in the terminal.\n"));
-            return;
-        }
+        // The pages are the same for everyone and hold nothing of the project's, so a link to them works from anywhere.
+        if (get && !path.startsWith("/api/")) { page(ex, path.equals("/") ? "/index.html" : path); return; }
+        if (!access.fromHere(method, ex.getRequestHeaders())) { error(ex, 403, "This request did not come from the Web App."); return; }
+        if (path.equals("/api/login") && !get) { signIn(ex); return; }
+        if (path.equals("/api/ca.cer") && get) { certificate(ex); return; }
+        if (!access.signedIn(ex.getRequestHeaders())) { error(ex, 401, "Not signed in."); return; }
         if (get) read(ex, path);
         else change(ex, path);
     }
@@ -174,6 +175,7 @@ public final class WebServer implements AutoCloseable {
         if (path.equals("/api/repeater")) { newTab(ex, query.get("from")); return; }
         if (tab.matches()) { tab(ex, Long.parseLong(tab.group(1)), tab.group(2), query); return; }
         if (path.equals("/api/intercept")) {
+            if (query.containsKey("requests")) interceptor.holdRequests(flag(query, "requests"));
             if (query.containsKey("responses")) interceptor.holdResponses(flag(query, "responses"));
             if (query.containsKey("enabled")) interceptor.hold(flag(query, "enabled"));
         } else if (release.matches()) {
@@ -265,28 +267,22 @@ public final class WebServer implements AutoCloseable {
             case "/api/issues" -> send(ex, 200, JSON, bytes(suite.issues()));
             case "/api/memory" -> send(ex, 200, JSON, bytes(SuiteApi.memory()));
             case "/api/events" -> events(ex);
-            case "/api/ca.cer" -> certificate(ex);
-            case "/" -> page(ex, "/index.html");
-            default -> page(ex, path);
+            default -> error(ex, 404, "There is nothing at this address.");
         }
     }
 
     private void signIn(HttpExchange ex) throws IOException {
-        String cookie = access.signIn(query(ex).get("token"));
-        if (cookie == null) {
-            send(ex, 403, TEXT, bytes("This link has been used or is not valid. Open the newest one from the terminal.\n"));
-            return;
-        }
-        ex.getResponseHeaders().set("Set-Cookie", cookie);
-        ex.getResponseHeaders().set("Location", "/");
-        ex.sendResponseHeaders(303, -1);
+        String key = access.signIn(new String(ex.getRequestBody().readNBytes(200), StandardCharsets.UTF_8));
+        if (key == null) { error(ex, 403, "This link has been used or is not valid."); return; }
+        send(ex, 200, JSON, bytes("{\"key\":" + Json.quote(key) + "}"));
         nextLink.accept(access.loginUrl());
     }
 
     private String status() {
         java.io.File project = session.context().projectFile();
         return "{\"project\":" + (project == null ? "null" : Json.quote(project.getName()))
-                + ",\"proxyPort\":" + session.proxyPort() + "}";
+                + ",\"proxyPort\":" + session.proxyPort()
+                + ",\"recording\":" + !session.proxy().dontLog + "}";
     }
 
     private void entry(HttpExchange ex, int number, String side) throws IOException {
@@ -342,7 +338,7 @@ public final class WebServer implements AutoCloseable {
     }
 
     private static void page(HttpExchange ex, String path) throws IOException {
-        if (path.startsWith("/api/") || !PAGE.matcher(path).matches()) { error(ex, 404, "There is nothing at this address."); return; }
+        if (!PAGE.matcher(path).matches()) { error(ex, 404, "There is nothing at this address."); return; }
         try (InputStream in = WebServer.class.getResourceAsStream(PAGES + path)) {
             if (in == null) {
                 if (path.equals("/index.html")) send(ex, 503, TEXT, bytes("The Web App's pages were not built. Install Node and run ./build.sh.\n"));

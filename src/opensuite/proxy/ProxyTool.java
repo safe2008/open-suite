@@ -980,11 +980,11 @@ public class ProxyTool implements ToolModule {
 
     static class OptionsPanel extends JPanel {
 
-        /** A tick box kept in the settings under {@code key} and applied to the proxy now and on every change. */
-        private static JCheckBox option(opensuite.core.Settings s, String key, boolean def, String text, java.util.function.Consumer<Boolean> apply) {
-            JCheckBox box = SettingsPage.check(s, "proxy.opt." + key, def, text);
-            apply.accept(box.isSelected());
-            box.addItemListener(e -> apply.accept(box.isSelected()));
+        /** A tick box for one of the options, applied to the proxy now and on every change. */
+        private static JCheckBox option(opensuite.core.Settings s, ProxyServer server, ProxyOption option, String text) {
+            JCheckBox box = SettingsPage.check(s, option.key, option.initially, text);
+            option.apply(server, box.isSelected());
+            box.addItemListener(e -> option.apply(server, box.isSelected()));
             return box;
         }
 
@@ -1007,23 +1007,23 @@ public class ProxyTool implements ToolModule {
                     null, new ListenersPanel(ctx, server));
 
             // The two chains, each with its own switch. The chain itself is evaluated by ProxyRule.
-            JCheckBox interceptReq = option(s, "interceptRequests", true, "Intercept requests based on the following rules:", v -> server.interceptRequests = v);
+            JCheckBox interceptReq = option(s, server, ProxyOption.INTERCEPT_REQUESTS, "Intercept requests based on the following rules:");
             page.block("Request interception rules", SettingsPage.Kind.PROJECT,
                     "Which requests are held in the Intercept tab, so that you can read and edit them before they are sent on.",
                     null,
                     new InterceptRulesPanel(server, false, interceptReq),
                     Sections.gap(5),
-                    option(s, "fixNewlines", false, "Automatically fix missing or superfluous new lines at end of request", v -> server.fixRequestNewlines = v),
-                    option(s, "clRequests", true, "Automatically update Content-Length header when the request is edited", v -> server.updateContentLengthRequests = v),
+                    option(s, server, ProxyOption.FIX_NEWLINES, "Automatically fix missing or superfluous new lines at end of request"),
+                    option(s, server, ProxyOption.CL_REQUESTS, "Automatically update Content-Length header when the request is edited"),
                     tail());
 
-            JCheckBox interceptResp = option(s, "interceptResponses", false, "Intercept responses based on the following rules:", v -> server.interceptResponses = v);
+            JCheckBox interceptResp = option(s, server, ProxyOption.INTERCEPT_RESPONSES, "Intercept responses based on the following rules:");
             page.block("Response interception rules", SettingsPage.Kind.PROJECT,
                     "Which responses are held in the Intercept tab, so that you can read and edit them before they reach the browser.",
                     null,
                     new InterceptRulesPanel(server, true, interceptResp),
                     Sections.gap(5),
-                    option(s, "clResponses", true, "Automatically update Content-Length header when the response is edited", v -> server.updateContentLengthResponses = v),
+                    option(s, server, ProxyOption.CL_RESPONSES, "Automatically update Content-Length header when the response is edited"),
                     tail());
 
             WebSocketConnection.inScope = host -> {
@@ -1034,15 +1034,15 @@ public class ProxyTool implements ToolModule {
             page.block("WebSocket interception rules", SettingsPage.Kind.PROJECT,
                     "Which WebSocket messages are held in the Intercept tab, so that you can read and edit them before they are passed on.",
                     null,
-                    option(s, "wsClientToServer", true, "Intercept client-to-server messages", v -> WebSocketConnection.interceptClientToServer = v),
-                    option(s, "wsServerToClient", true, "Intercept server-to-client messages", v -> WebSocketConnection.interceptServerToClient = v),
-                    option(s, "wsInScopeOnly", false, "Only intercept in-scope messages", v -> WebSocketConnection.interceptInScopeOnly = v));
+                    option(s, server, ProxyOption.WS_CLIENT_TO_SERVER, "Intercept client-to-server messages"),
+                    option(s, server, ProxyOption.WS_SERVER_TO_CLIENT, "Intercept server-to-client messages"),
+                    option(s, server, ProxyOption.WS_IN_SCOPE_ONLY, "Only intercept in-scope messages"));
 
-            JCheckBox highlight = option(s, "highlightUnhidden", false, "Prominently highlight unhidden fields", v -> server.highlightUnhidden = v);
-            JCheckBox unhide = option(s, "unhide", false, "Unhide hidden form fields", v -> { server.unhideHiddenFields = v; highlight.setEnabled(v); });
+            JCheckBox highlight = option(s, server, ProxyOption.HIGHLIGHT_UNHIDDEN, "Prominently highlight unhidden fields");
+            JCheckBox unhide = option(s, server, ProxyOption.UNHIDE, "Unhide hidden form fields");
+            unhide.addItemListener(e -> highlight.setEnabled(unhide.isSelected()));
             highlight.setEnabled(unhide.isSelected());
-            JCheckBox stripSec = option(s, "stripSecurityHeaders", false, "Strip response security headers (CSP, X-Frame-Options) for a proof of concept",
-                    v -> server.stripSecurityHeaders = v);
+            JCheckBox stripSec = option(s, server, ProxyOption.STRIP_SECURITY_HEADERS, "Strip response security headers (CSP, X-Frame-Options) for a proof of concept");
             stripSec.addActionListener(e -> ctx.alert("proxy", stripSec.isSelected()
                     ? "stripping response security headers for the browser; the scanner still audits the server's original response"
                     : "no longer stripping response security headers"));
@@ -1051,13 +1051,13 @@ public class ProxyTool implements ToolModule {
                     null,
                     unhide,
                     OptionsPage.indent(highlight, 19),
-                    option(s, "enableDisabled", false, "Enable disabled form fields", v -> server.enableDisabledFields = v),
-                    option(s, "removeLimits", false, "Remove input field length limits", v -> server.removeLengthLimits = v),
-                    option(s, "removeJsValidation", false, "Remove JavaScript form validation", v -> server.removeJsValidation = v),
-                    option(s, "removeAllJs", false, "Remove all JavaScript", v -> server.removeAllJavaScript = v),
-                    option(s, "removeObjects", false, "Remove <object> tags", v -> server.removeObjectTags = v),
-                    option(s, "httpsToHttp", false, "Convert HTTPS links to HTTP", v -> server.httpsLinksToHttp = v),
-                    option(s, "removeSecure", false, "Remove secure flag from cookies", v -> server.removeSecureFlag = v),
+                    option(s, server, ProxyOption.ENABLE_DISABLED, "Enable disabled form fields"),
+                    option(s, server, ProxyOption.REMOVE_LIMITS, "Remove input field length limits"),
+                    option(s, server, ProxyOption.REMOVE_JS_VALIDATION, "Remove JavaScript form validation"),
+                    option(s, server, ProxyOption.REMOVE_ALL_JS, "Remove all JavaScript"),
+                    option(s, server, ProxyOption.REMOVE_OBJECTS, "Remove <object> tags"),
+                    option(s, server, ProxyOption.HTTPS_TO_HTTP, "Convert HTTPS links to HTTP"),
+                    option(s, server, ProxyOption.REMOVE_SECURE, "Remove secure flag from cookies"),
                     stripSec,
                     Sections.text("Stripping security headers allows an injected payload to execute in the browser, so that you can build and demonstrate a working "
                             + "proof of concept. Only the response delivered to the browser is affected; the scanner always audits the server's original response."));
@@ -1101,18 +1101,18 @@ public class ProxyTool implements ToolModule {
             page.block("Miscellaneous", SettingsPage.Kind.PROJECT,
                     "Further details of how the Proxy behaves.",
                     null,
-                    option(s, "http10", false, "Use HTTP/1.0 in requests to server", v -> server.http10 = v),
-                    option(s, "http10Responses", false, "Use HTTP/1.0 in responses to client", v -> server.http10Responses = v),
-                    option(s, "closeResponses", false, "Set response header \"Connection: close\"", v -> server.closeResponses = v),
-                    option(s, "closeRequests", false, "Set \"Connection: close\" on incoming requests", v -> server.closeRequests = v),
-                    option(s, "stripProxyHeaders", true, "Strip Proxy-* headers in incoming requests", v -> server.stripProxyHeaders = v),
-                    option(s, "removeEncodings", true, "Remove unsupported encodings from Accept-Encoding headers in incoming requests", v -> server.removeUnsupportedEncodings = v),
-                    option(s, "stripWsExtensions", true, "Strip Sec-WebSocket-Extensions headers in incoming requests", v -> server.stripWsExtensions = v),
-                    option(s, "unpackRequests", false, "Unpack gzip / deflate in requests", v -> server.unpackRequests = v),
+                    option(s, server, ProxyOption.HTTP10, "Use HTTP/1.0 in requests to server"),
+                    option(s, server, ProxyOption.HTTP10_RESPONSES, "Use HTTP/1.0 in responses to client"),
+                    option(s, server, ProxyOption.CLOSE_RESPONSES, "Set response header \"Connection: close\""),
+                    option(s, server, ProxyOption.CLOSE_REQUESTS, "Set \"Connection: close\" on incoming requests"),
+                    option(s, server, ProxyOption.STRIP_PROXY_HEADERS, "Strip Proxy-* headers in incoming requests"),
+                    option(s, server, ProxyOption.REMOVE_ENCODINGS, "Remove unsupported encodings from Accept-Encoding headers in incoming requests"),
+                    option(s, server, ProxyOption.STRIP_WS_EXTENSIONS, "Strip Sec-WebSocket-Extensions headers in incoming requests"),
+                    option(s, server, ProxyOption.UNPACK_REQUESTS, "Unpack gzip / deflate in requests"),
                     unpack,
-                    option(s, "disableWebInterface", false, "Disable web interface at http://opensuite", v -> server.disableWebInterface = v),
-                    option(s, "suppressErrors", false, "Suppress Open Suite error messages in browser", v -> server.suppressErrors = v),
-                    option(s, "dontLog", false, "Don't send items to Proxy history or live tasks", v -> server.dontLog = v),
+                    option(s, server, ProxyOption.DISABLE_WEB_INTERFACE, "Disable web interface at http://opensuite"),
+                    option(s, server, ProxyOption.SUPPRESS_ERRORS, "Suppress Open Suite error messages in browser"),
+                    option(s, server, ProxyOption.DONT_LOG, "Don't send items to Proxy history or live tasks"),
                     notOutOfScope);
 
             add(page, BorderLayout.CENTER);

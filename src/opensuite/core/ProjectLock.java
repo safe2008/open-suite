@@ -38,8 +38,10 @@ public final class ProjectLock implements AutoCloseable {
 
     /** The folder of the lock files, for a test to keep out of the user's own. */
     static final String DIR_PROPERTY = "opensuite.locks";
-    /** How long to wait for a project to be given up: a restart opens it again while the old process is still ending. */
-    private static final long WAIT_MILLIS = 3000;
+    /** Set for the process that takes over in a restart: it opens the project while the old one is still ending. */
+    public static final String RESTART_PROPERTY = "opensuite.restarted";
+    /** How long to wait for a project to be given up. Ending takes longest with the scan engine, which gets 8 seconds of it. */
+    private static final long WAIT_MILLIS = 3000, RESTART_WAIT_MILLIS = 30_000;
 
     private static final class Held {
         final FileChannel channel;
@@ -55,7 +57,11 @@ public final class ProjectLock implements AutoCloseable {
     private ProjectLock(Path key) { this.key = key; }
 
     /** Take {@code project} for this process, waiting a moment for another to give it up. */
-    public static ProjectLock acquire(File project) throws InUseException { return acquire(project, WAIT_MILLIS); }
+    public static ProjectLock acquire(File project) throws InUseException {
+        // The long wait is for the first project only: whatever is opened later is not held by the process before.
+        boolean restarted = System.clearProperty(RESTART_PROPERTY) != null;
+        return acquire(project, restarted ? RESTART_WAIT_MILLIS : WAIT_MILLIS);
+    }
 
     static ProjectLock acquire(File project, long waitMillis) throws InUseException {
         Path key = identity(project);

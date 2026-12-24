@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { getEventLog, getIssues, getMemory, type EventLog, type Issues, type Memory, type Status } from './api'
 import { Cross } from './icons'
-import { useLiveData, type Connection, type Live } from './live'
+import { useLiveData, type Live } from './live'
+import type { Connection } from './events'
 
 const CONNECTION: Record<Connection, string> = {
   connecting: 'Connecting',
