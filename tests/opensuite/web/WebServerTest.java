@@ -820,6 +820,13 @@ public final class WebServerTest {
     }
 
     private void agents() {
+        Harness.test("a service worker another program left is told to leave, and nothing else gets a script", () -> serving(null, folder(), (session, server) -> {
+            Answer leave = ask(server.port(), "GET", "/any/sw.js", "Service-Worker: script");
+            Expect.equal(leave.status(), 200, "answered at any address");
+            Expect.isTrue(leave.body().contains("registration.unregister()"), "with one that removes itself");
+            Expect.equal(ask(server.port(), "GET", "/any/sw.js").status(), 404, "asked for otherwise, there is none");
+        }));
+
         Harness.test("an agent's changes wait for the page's answer, and reach the tools", () -> serving(null, folder(), (session, server) -> {
             String key = key(server);
             session.context().settings().set("mcp.port", String.valueOf(freePort()));

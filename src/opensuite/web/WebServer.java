@@ -128,6 +128,22 @@ public final class WebServer implements AutoCloseable {
     private static final Pattern TAB = Pattern.compile("/api/repeater/(\\d{1,18})/([a-z]+)");
     /** The largest edited message taken. */
     private static final int MOST_EDITED_BYTES = 64 * 1024 * 1024;
+    /**
+     * The Web App has no service worker, so a browser that asks for one kept it from another program that had this address before,
+     * and shows that program's pages in place of these. This one takes its place, leaves, and opens the pages again.
+     */
+    private static final String LEAVE = """
+            self.addEventListener('install', () => self.skipWaiting())
+            self.addEventListener('activate', (e) => e.waitUntil((async () => {
+              await self.registration.unregister()
+              for (const page of await self.clients.matchAll({ type: 'window', includeUncontrolled: true })) {
+                const url = new URL(page.url)
+                // Another address, as going to the same one with a # does not load it again.
+                url.searchParams.set('again', Date.now())
+                await page.navigate(url).catch(() => {})
+              }
+            })()))
+            """;
     private static final int MOST_STREAMS = 32;
     private static final long KEEP_ALIVE_MILLIS = 15_000, LEAST_GAP_MILLIS = 250;
 
@@ -244,6 +260,7 @@ public final class WebServer implements AutoCloseable {
         if (!access.namesThis(ex.getRequestHeaders())) { error(ex, 403, "This address is not the Web App's."); return; }
         if (!get && !method.equals("POST")) { error(ex, 405, "Only GET and POST are answered here."); return; }
         // The pages are the same for everyone and hold nothing of the project's, so a link to them works from anywhere.
+        if (get && "script".equals(ex.getRequestHeaders().getFirst("Service-Worker"))) { send(ex, 200, "text/javascript; charset=utf-8", bytes(LEAVE)); return; }
         if (get && !path.startsWith("/api/")) { page(ex, path.equals("/") ? "/index.html" : path); return; }
         if (!access.fromHere(method, ex.getRequestHeaders())) { error(ex, 403, "This request did not come from the Web App."); return; }
         if (path.equals("/api/login") && !get) { signIn(ex); return; }

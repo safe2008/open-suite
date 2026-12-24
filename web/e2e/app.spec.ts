@@ -27,8 +27,8 @@ async function freePort(): Promise<number> {
   return port
 }
 
-async function start(): Promise<{ link: string; proxyPort: number }> {
-  const [port, proxyPort] = [await freePort(), await freePort()]
+async function start(on?: number): Promise<{ link: string; proxyPort: number }> {
+  const [port, proxyPort] = [on ?? (await freePort()), await freePort()]
   const java = process.env.JAVA ?? path.join(root, 'jdk/bin/java')
   app = spawn(java, [
     `-Duser.home=${home}`,
@@ -705,4 +705,35 @@ test('a scan started from the page crawls with a browser and finds what is wrong
     target.closeAllConnections()
     target.close()
   }
+})
+
+test('what another program left in the browser at this address makes way', async ({ page }) => {
+  // It answers every page itself, from what it kept, and changes the address as such programs do.
+  const worker = `self.addEventListener('install', () => self.skipWaiting())
+    self.addEventListener('activate', (e) => e.waitUntil(clients.claim()))
+    self.addEventListener('fetch', (e) => e.request.mode === 'navigate' && e.respondWith(new Response('<h1>Error 404</h1>', { headers: { 'Content-Type': 'text/html' } })))`
+  const before = http.createServer((req, res) => {
+    const script = req.url === '/sw.js'
+    res.setHeader('Content-Type', script ? 'text/javascript' : 'text/html')
+    res.end(script ? worker : `<h1>Chat</h1><script>navigator.serviceWorker.register('/sw.js')</script>`)
+  })
+  await new Promise<void>((ready) => before.listen(0, '127.0.0.1', ready))
+  const { port } = before.address() as AddressInfo
+  await page.goto(`http://127.0.0.1:${port}/`)
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready
+    if (!navigator.serviceWorker.controller) await new Promise((taken) => navigator.serviceWorker.addEventListener('controllerchange', taken, { once: true }))
+  })
+  await page.goto(`http://127.0.0.1:${port}/`)
+  await expect(page.getByRole('heading', { name: 'Error 404' })).toBeVisible()
+  before.closeAllConnections()
+  await new Promise((closed) => before.close(closed))
+
+  const { link } = await start(port)
+  await page.goto('about:blank')
+  await page.goto(link)
+  await expect(page.getByRole('navigation', { name: 'Tools' })).toBeVisible({ timeout: 15_000 })
+  expect(await page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length)).toBe(0)
+  await page.reload()
+  await expect(page.getByRole('navigation', { name: 'Tools' })).toBeVisible()
 })
