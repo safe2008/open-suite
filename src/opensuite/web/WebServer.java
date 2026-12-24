@@ -72,6 +72,9 @@ import java.util.regex.Pattern;
  *                                      POST /api/decoder/smart names the decodes the data in the body needs
  * POST /api/compare                    the differences of two pieces of data
  * POST /api/issue?key=&amp;false=        mark an issue as a false positive, or as real again
+ * GET /api/attacks                     Intruder's attacks; /{id}?sort=&amp;down=&amp;q= is the results of one and
+ *                                      /{id}/{number}/{request|response} one side of an exchange
+ * POST /api/attacks                    start the attack in the body; /{id}/{pause|resume|stop|remove}
  * GET /api/eventlog                    what Open Suite has reported, newest first
  * GET /api/issues                      every issue, most serious first
  * GET /api/memory                      the memory in use
@@ -89,6 +92,8 @@ public final class WebServer implements AutoCloseable {
     private static final Pattern RELEASE = Pattern.compile("/api/intercept/(\\d{1,18}|all)/(forward|drop)");
     private static final Pattern NODE = Pattern.compile("/api/sitemap/(\\d{1,18})/(items|issues|scope)");
     private static final Pattern KEPT = Pattern.compile("/api/organizer/(\\d{1,18})/([a-z]+)");
+    private static final Pattern ATTACK = Pattern.compile("/api/attacks/(\\d{1,18})(?:/([a-z]+))?");
+    private static final Pattern RESULT = Pattern.compile("/api/attacks/(\\d{1,18})/(\\d{1,9})/(request|response)");
     private static final Pattern TASK = Pattern.compile("/api/tasks/(\\d{1,9})(?:/([a-z]+))?");
     private static final Pattern RULE = Pattern.compile("/api/scope/(include|exclude)/([a-z]+)");
     private static final Map<String, String> TYPES = Map.of(
@@ -110,6 +115,7 @@ public final class WebServer implements AutoCloseable {
     private final TargetApi target;
     private final OrganizerApi organizer;
     private final TasksApi tasks;
+    private final AttacksApi attacks;
     private final Changes changes = new Changes();
     private final SuiteContext.ScopeListener scopeChanged = () -> { changes.changed(Topic.SCOPE); changes.changed(Topic.SITEMAP); };
     private final SuiteContext.TaskListener taskChanged = t -> changes.changed(Topic.TASKS);
@@ -137,6 +143,7 @@ public final class WebServer implements AutoCloseable {
         session.siteMap().onChange(() -> changes.changed(Topic.SITEMAP));
         session.context().addScopeListener(scopeChanged);
         this.tasks = new TasksApi(session);
+        this.attacks = new AttacksApi(session.context(), () -> changes.changed(Topic.ATTACKS));
         session.context().addTaskListener(taskChanged);
         this.organizer = new OrganizerApi(session.context().organizer());
         session.context().organizer().addListener(() -> changes.changed(Topic.ORGANIZER));
@@ -161,6 +168,7 @@ public final class WebServer implements AutoCloseable {
         session.context().removeAlertListener(eventLogged);
         session.context().removeScopeListener(scopeChanged);
         session.context().removeTaskListener(taskChanged);
+        attacks.close();
         server.stop(0);
         threads.shutdownNow();
     }
@@ -217,6 +225,7 @@ public final class WebServer implements AutoCloseable {
         String answer = switch (path) {
             case "/api/decoder" -> DataApi.transform(new String(edited(ex), StandardCharsets.UTF_8));
             case "/api/decoder/smart" -> DataApi.smart(edited(ex));
+            case "/api/attacks" -> "{\"id\":" + attacks.start(new String(edited(ex), StandardCharsets.UTF_8)) + "}";
             case "/api/compare" -> DataApi.compare(new String(edited(ex), StandardCharsets.UTF_8));
             default -> null;
         };
@@ -224,6 +233,12 @@ public final class WebServer implements AutoCloseable {
         if (path.equals("/api/issue")) {
             if (suite.setFalsePositive(query.getOrDefault("key", ""), flag(query, "false"))) send(ex, 200, JSON, bytes("{}"));
             else error(ex, 409, "This issue was removed.");
+            return;
+        }
+        Matcher attack = ATTACK.matcher(path);
+        if (attack.matches() && attack.group(2) != null) {
+            if (attacks.change(Long.parseLong(attack.group(1)), attack.group(2))) send(ex, 200, JSON, bytes("{}"));
+            else error(ex, 409, "This attack was removed.");
             return;
         }
         Matcher task = TASK.matcher(path);
@@ -357,6 +372,19 @@ public final class WebServer implements AutoCloseable {
             }
             return;
         }
+        Matcher attack = ATTACK.matcher(path), result = RESULT.matcher(path);
+        if (attack.matches() && attack.group(2) == null) {
+            Optional<String> found = attacks.results(Long.parseLong(attack.group(1)), query(ex));
+            if (found.isEmpty()) error(ex, 404, "This attack was removed.");
+            else send(ex, 200, JSON, bytes(found.get()));
+            return;
+        }
+        if (result.matches()) {
+            Optional<byte[]> found = attacks.message(Long.parseLong(result.group(1)), Integer.parseInt(result.group(2)), result.group(3).equals("request"));
+            if (found.isEmpty()) error(ex, 404, "This result was removed.");
+            else captured(ex, found.get(), "attack-" + result.group(3));
+            return;
+        }
         Matcher task = TASK.matcher(path);
         if (task.matches()) {
             Optional<ScanTask> found = tasks.find(Integer.parseInt(task.group(1)));
@@ -396,6 +424,7 @@ public final class WebServer implements AutoCloseable {
                 Map<String, String> query = query(ex);
                 send(ex, 200, JSON, bytes(target.tree(query.getOrDefault("open", ""), flag(query, "inScope"))));
             }
+            case "/api/attacks" -> send(ex, 200, JSON, bytes(attacks.list()));
             case "/api/tasks" -> send(ex, 200, JSON, bytes(tasks.list()));
             case "/api/decoder" -> send(ex, 200, JSON, bytes(DataApi.transforms()));
             case "/api/organizer" -> send(ex, 200, JSON, bytes(organizer.list()));

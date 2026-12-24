@@ -109,6 +109,7 @@ public final class WebServerTest {
         organizer();
         tasks();
         data();
+        attacks();
         frame();
         options();
     }
@@ -607,6 +608,91 @@ public final class WebServerTest {
             post(server, key, at + "&false=0", "");
             Expect.isFalse(issue.falsePositive(), "real again");
             Expect.equal(post(server, key, "/api/issue?key=none&false=1", "").status(), 409, "one that is not there");
+        }));
+    }
+
+    /** A site that answers with the address it was asked for, and keeps every request's query. */
+    private static com.sun.net.httpserver.HttpServer echo(java.util.Collection<String> asked) throws java.io.IOException {
+        var site = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        site.createContext("/", ex -> {
+            asked.add(ex.getRequestURI().getRawQuery());
+            byte[] body = ("asked for " + ex.getRequestURI()).getBytes(StandardCharsets.UTF_8);
+            ex.sendResponseHeaders(200, body.length);
+            ex.getResponseBody().write(body);
+            ex.close();
+        });
+        site.start();
+        return site;
+    }
+
+    private static JsonValue attackOver(WebServer server, String key, String at) throws Exception {
+        for (int i = 0; i < 400; i++) {
+            JsonValue found = JsonValue.parse(ask(server.port(), "GET", at, key).body());
+            if (!found.get("attack").get("state").asString().equals("Running")) return found;
+            Thread.sleep(25);
+        }
+        throw new AssertionError("the attack did not end");
+    }
+
+    private void attacks() {
+        Harness.test("an attack puts each payload in its position, and lists what came back", () -> serving(null, folder(), (session, server) -> {
+            String key = key(server);
+            var asked = new java.util.concurrent.ConcurrentLinkedQueue<String>();
+            var site = echo(asked);
+            try {
+                String target = "http://127.0.0.1:" + site.getAddress().getPort();
+                // The section sign is what the desktop marks positions with; here it is a byte like any other.
+                String request = "[\"" + base64("GET /\u00a7?a=") + "\",\"" + base64("1") + "\",\"" + base64("&b=") + "\",\"" + base64("2") + "\",\"" + base64(" HTTP/1.1\r\nHost: old\r\n\r\n") + "\"]";
+                String start = "{\"target\":\"" + target + "\",\"type\":\"%s\",\"request\":" + request + ",\"sets\":[%s]}";
+                String list = "{\"kind\":\"list\",\"items\":[\"x\",\"y\"]}", numbers = "{\"kind\":\"numbers\",\"from\":\"8\",\"to\":\"10\",\"step\":\"1\",\"hex\":true}";
+                String at = "/api/attacks/" + JsonValue.parse(post(server, key, "/api/attacks", start.formatted("SNIPER", list)).body()).get("id").asInt();
+                JsonValue found = attackOver(server, key, at + "?sort=payload&down=1");
+                Expect.equal(new java.util.TreeSet<>(asked).toString(), "[a=1&b=x, a=1&b=y, a=x&b=2, a=y&b=2]", "each position in turn");
+                Expect.equal(found.get("results").at(0).get("payload").asString() + found.get("results").at(0).get("status").asInt(), "y200", "sorted, with its answer");
+                int number = found.get("results").at(0).get("number").asInt();
+                String sent = ask(server.port(), "GET", at + "/" + number + "/request", key).body();
+                Expect.isTrue(sent.contains("Host: 127.0.0.1:") && !sent.contains("Host: old"), "the Host is the target's");
+                Expect.isTrue(ask(server.port(), "GET", at + "/" + number + "/response", key).body().contains("asked for"), "the response is there");
+                Expect.equal(JsonValue.parse(ask(server.port(), "GET", at + "?q=x", key).body()).get("matched").asInt(), 2, "found by payload");
+
+                String post = "[\"" + base64("POST /?c=") + "\",\"\",\"" + base64(" HTTP/1.1\r\nHost: old\r\n\r\none\ntwo\r\nHost: three\n") + "\"]";
+                at = "/api/attacks/" + JsonValue.parse(post(server, key, "/api/attacks", start.formatted("SNIPER", list).replace(request, post)).body()).get("id").asInt();
+                attackOver(server, key, at);
+                Expect.isTrue(ask(server.port(), "GET", at + "/1/request", key).body().endsWith("\r\n\r\none\ntwo\r\nHost: three\n"), "the body keeps its line endings");
+
+                asked.clear();
+                at = "/api/attacks/" + JsonValue.parse(post(server, key, "/api/attacks", start.formatted("CLUSTER_BOMB", list + "," + numbers)).body()).get("id").asInt();
+                attackOver(server, key, at);
+                Expect.equal(new java.util.TreeSet<>(asked).toString(), "[a=x&b=8, a=x&b=9, a=x&b=a, a=y&b=8, a=y&b=9, a=y&b=a]", "every combination");
+                Expect.equal(post(server, key, at + "/remove", "").status(), 200, "removed");
+                Expect.equal(ask(server.port(), "GET", at, key).status(), 404, "and gone");
+
+                for (String body : new String[]{"", start.formatted("SHOTGUN", list), start.formatted("PITCHFORK", list), start.formatted("SNIPER", ""),
+                        start.formatted("SNIPER", "{\"kind\":\"list\",\"items\":[]}"), start.formatted("SNIPER", numbers.replace("\"1\"", "\"0\"")), start.formatted("SNIPER", numbers.replace("\"10\"", "\"60000\"")),
+                        start.formatted("SNIPER", numbers.replace("\"8\"", "\"eight\"")), start.formatted("SNIPER", list).replace(target, "shop"),
+                        start.formatted("SNIPER", list).replace(",\"" + base64("2") + "\"", ""), start.formatted("SNIPER", list).replace(request, "[\"\"]")})
+                    Expect.equal(post(server, key, "/api/attacks", body).status(), 400, body);
+            } finally { site.stop(0); }
+        }));
+
+        Harness.test("an attack is paused, resumed and stopped", () -> serving(null, folder(), (session, server) -> {
+            String key = key(server);
+            var asked = new java.util.concurrent.ConcurrentLinkedQueue<String>();
+            var site = echo(asked);
+            try {
+                String body = "{\"target\":\"http://127.0.0.1:" + site.getAddress().getPort() + "\",\"type\":\"SNIPER\",\"request\":[\"" + base64("GET /?a=") + "\",\"\",\""
+                        + base64(" HTTP/1.1\r\nHost: x\r\n\r\n") + "\"],\"sets\":[{\"kind\":\"numbers\",\"from\":\"1\",\"to\":\"50000\",\"step\":\"1\"}]}";
+                String at = "/api/attacks/" + JsonValue.parse(post(server, key, "/api/attacks", body).body()).get("id").asInt();
+                Expect.equal(post(server, key, at + "/pause", "").status(), 200, "paused");
+                Expect.equal(attackOver(server, key, at).get("attack").get("state").asString(), "Paused", "it says so");
+                post(server, key, at + "/resume", "");
+                Expect.equal(post(server, key, at + "/stop", "").status(), 200, "stopped");
+                Expect.equal(attackOver(server, key, at).get("attack").get("state").asString(), "Stopped", "for good");
+                Thread.sleep(300);   // what was on its way
+                int then = asked.size();
+                Thread.sleep(300);
+                Expect.isTrue(asked.size() == then && then < 50_000, "nothing more is sent");
+            } finally { site.stop(0); }
         }));
     }
 

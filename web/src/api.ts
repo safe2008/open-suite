@@ -494,3 +494,58 @@ export async function compare(left: Uint8Array, right: Uint8Array, words: boolea
   const { differences, blocks } = (await response.json()) as { differences: number; blocks: { kind: Block['kind']; left: string; right: string }[] }
   return { differences, blocks: blocks.map((b) => ({ kind: b.kind, left: fromBase64(b.left), right: fromBase64(b.right) })) }
 }
+
+export interface Attack {
+  id: number
+  type: string
+  target: string
+  state: 'Running' | 'Paused' | 'Finished' | 'Stopped'
+  total: number
+  done: number
+}
+
+export type SortKey = 'number' | 'payload' | 'status' | 'length' | 'millis'
+
+export interface AttackResults {
+  attack: Attack
+  matched: number
+  results: { number: number; payload: string; status: number; length: number; millis: number; error: string }[]
+}
+
+interface AttackWanted {
+  target: string
+  type: string
+  /** The bytes between the marks. */
+  request: Uint8Array[]
+  sets: { kind: 'list' | 'numbers'; list: string; from: string; to: string; step: string; hex: boolean }[]
+}
+
+export async function getAttacks(signal?: AbortSignal): Promise<{ attacks: Attack[] }> {
+  return (await get('/api/attacks', signal)).json()
+}
+
+export async function getAttack(id: number, sort: SortKey, down: boolean, text: string, signal?: AbortSignal): Promise<AttackResults> {
+  const query = new URLSearchParams({ sort, down: down ? '1' : '0', q: text })
+  return (await get(`/api/attacks/${id}?${query}`, signal)).json()
+}
+
+export async function getAttackMessage(id: number, number: number, side: Side, full: boolean, signal?: AbortSignal): Promise<Message> {
+  return message(await get(`/api/attacks/${id}/${number}/${side}${full ? '?full=1' : ''}`, signal))
+}
+
+export async function changeAttack(id: number, what: 'pause' | 'resume' | 'stop' | 'remove'): Promise<void> {
+  await ask(`/api/attacks/${id}/${what}`, { method: 'POST' })
+}
+
+/** Gives the id of the attack. */
+export async function startAttack({ target, type, request, sets }: AttackWanted): Promise<number> {
+  const body = JSON.stringify({
+    target,
+    type,
+    request: request.map(toBase64),
+    // An empty line at the end is how a list is typed, and not a payload.
+    sets: sets.map(({ list, ...set }) => ({ ...set, items: list.replace(/\n$/, '').split('\n').filter((_, i, all) => all.length > 1 || all[i] !== '') })),
+  })
+  const response = await ask('/api/attacks', { method: 'POST', body })
+  return ((await response.json()) as { id: number }).id
+}

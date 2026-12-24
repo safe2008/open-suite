@@ -32,14 +32,14 @@ final class DataApi {
 
     /** The result of each step, made from the one before. After one that fails there are no more. */
     static String transform(String json) {
-        JsonValue in = object(json);
-        byte[] data = data(in, "data");
+        JsonValue in = Wire.object(json);
+        byte[] data = Wire.data(part(in, "data"));
         JsonValue steps = in.get("steps");
         if (steps == null || !steps.isArray() || steps.asArray().size() > MOST_STEPS) throw new IllegalArgumentException("There can be up to " + MOST_STEPS + " steps.");
         StringBuilder results = new StringBuilder();
         for (JsonValue step : steps.asArray()) {
-            if (!step.isObject()) throw unreadable();
-            String kind = text(step, "kind"), name = Transforms.canonical(kind, text(step, "name"));
+            if (!step.isObject()) throw Wire.unreadable();
+            String kind = Wire.text(step, "kind"), name = Transforms.canonical(kind, Wire.text(step, "name"));
             if (name == null) throw new IllegalArgumentException("There is no such step.");
             if (!results.isEmpty()) results.append(',');
             try {
@@ -61,9 +61,8 @@ final class DataApi {
 
     /** What is the same and what is not, in order. */
     static String compare(String json) {
-        JsonValue in = object(json);
-        JsonValue words = in.get("words");
-        List<Diff.Block> blocks = Diff.compare(data(in, "left"), data(in, "right"), words != null && words.isBoolean() && words.asBoolean());
+        JsonValue in = Wire.object(json);
+        List<Diff.Block> blocks = Diff.compare(Wire.data(part(in, "left")), Wire.data(part(in, "right")), Wire.flag(in, "words"));
         return blocks.stream().map(b -> "{\"kind\":" + Json.quote(b.kind().name().toLowerCase(Locale.ROOT))
                         + ",\"left\":" + base64(Bytes.bytes(b.left())) + ",\"right\":" + base64(Bytes.bytes(b.right())) + "}")
                 .collect(Collectors.joining(",", "{\"differences\":" + Diff.differences(blocks) + ",\"blocks\":[", "]}"));
@@ -71,23 +70,9 @@ final class DataApi {
 
     private static String base64(byte[] data) { return "\"" + Base64.getEncoder().encodeToString(data) + "\""; }
 
-    private static IllegalArgumentException unreadable() { return new IllegalArgumentException("This could not be read."); }
-
-    private static JsonValue object(String json) {
-        JsonValue v;
-        try { v = JsonValue.parse(json); }
-        catch (RuntimeException e) { throw unreadable(); }
-        if (!v.isObject()) throw unreadable();
-        return v;
-    }
-
-    private static String text(JsonValue in, String name) {
+    private static JsonValue part(JsonValue in, String name) {
         JsonValue v = in.get(name);
-        return v == null || !v.isString() ? "" : v.asString();
-    }
-
-    private static byte[] data(JsonValue in, String name) {
-        try { return Base64.getDecoder().decode(text(in, name)); }
-        catch (IllegalArgumentException e) { throw unreadable(); }
+        if (v == null) throw Wire.unreadable();
+        return v;
     }
 }

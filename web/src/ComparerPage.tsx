@@ -92,7 +92,7 @@ function Differences({ left, right, words }: { left: Item; right: Item; words: b
   return (
     <>
       <p className="note-line" role="status">
-        {result.differences === 0 ? 'No differences' : `${result.differences.toLocaleString()} differences`}. <ins>Added</ins> <del>Deleted</del> <mark>Modified</mark>
+        {result.differences === 0 ? 'No differences' : `${result.differences.toLocaleString()} ${result.differences === 1 ? 'difference' : 'differences'}`}. <ins>Added</ins> <del>Deleted</del> <mark>Modified</mark>
       </p>
       <div className="exchange">
         <Shown title={`${left.id}. ${left.label}`} blocks={result.blocks} side="left" />

@@ -6,6 +6,7 @@ import { DecoderPage } from './DecoderPage'
 import { HistoryPage } from './HistoryPage'
 import { Gear, Globe, Terminal } from './icons'
 import { InterceptPage } from './InterceptPage'
+import { IntruderPage } from './IntruderPage'
 import { useAction, useLive, useLiveData } from './live'
 import type { Connection } from './events'
 import { MenuBar } from './MenuBar'
@@ -21,7 +22,7 @@ import { TOOLS, usePlace, viewOf, viewsOf } from './tools'
 const NOTHING_HELD: Intercept = { enabled: false, requests: true, responses: false, held: [] }
 const NO_TABS: Repeater = { tabs: [], webSocketTabs: 0 }
 /** What has a page. Everything else says that it has none yet. */
-const BUILT: readonly string[] = ['Dashboard', 'Decoder', 'Comparer', 'Repeater', 'Logger', 'Organizer', 'Intercept', 'HTTP history', 'Site map', 'Scope']
+const BUILT: readonly string[] = ['Dashboard', 'Intruder', 'Decoder', 'Comparer', 'Repeater', 'Logger', 'Organizer', 'Intercept', 'HTTP history', 'Site map', 'Scope']
 
 export function App() {
   const [place, go] = usePlace()
@@ -108,6 +109,9 @@ export function App() {
       </Page>
       <Page shown={view === 'Site map' || view === 'Scope'}>
         <TargetPage live={live} scopeShown={view === 'Scope'} onRepeat={repeat} />
+      </Page>
+      <Page shown={place.tool === 'Intruder'}>
+        <IntruderPage live={live} />
       </Page>
       <Page shown={place.tool === 'Decoder'}>
         <DecoderPage />

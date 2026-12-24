@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { retype, toBytes, toEditable } from './edit.ts'
+import { MARK, parts, retype, toBytes, toEditable } from './edit.ts'
 
 const bytes = (s: string) => new Uint8Array(Buffer.from(s, 'latin1'))
 const latin1 = (b: Uint8Array) => Buffer.from(b).toString('latin1')
@@ -57,4 +57,15 @@ test('two edits made one after the other leave what is between them alone', () =
   e = retype(e, e.text.replace('/a', '/b'))
   e = retype(e, e.text.replace('end', 'END'))
   assert.equal(latin1(toBytes(e, e.text)), 'GET /b HTTP/1.1\r\nA: 1\nB: 2\r\nC: 3\r\n\r\nEND')
+})
+
+test('a marked request comes apart at its marks, and together again unchanged', () => {
+  for (const [body, latin1] of [['a\nb\r\n', false], ['\xff\n', true]] as const) {
+    const bytes = Uint8Array.from(`POST /1 HTTP/1.1\r\nHost: a\r\n\r\n${body}`, (c) => c.charCodeAt(0))
+    const shown = toEditable(bytes)
+    assert.equal(shown.utf8, !latin1)
+    const pieces = parts(retype(shown, `${shown.text.slice(0, 6)}${MARK}1${MARK}${shown.text.slice(7)}`))
+    assert.equal(pieces.length, 3)
+    assert.deepEqual(Uint8Array.from(pieces.flatMap((p) => [...p])), bytes)
+  }
 })

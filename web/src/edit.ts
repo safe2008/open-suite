@@ -37,8 +37,11 @@ export function retype(from: Editable, text: string): Editable {
 
 /** The bytes to send for an edited text. Throws when the text has a character the message cannot hold. */
 export function toBytes(from: Editable, edited: string): Uint8Array<ArrayBuffer> {
-  const message = restoreEndings(from, edited)
-  if (from.utf8) return new TextEncoder().encode(message)
+  return encode(restoreEndings(from, edited), from.utf8)
+}
+
+function encode(message: string, utf8: boolean): Uint8Array<ArrayBuffer> {
+  if (utf8) return new TextEncoder().encode(message)
   const bytes = new Uint8Array(message.length)
   for (let i = 0; i < message.length; i++) {
     const code = message.charCodeAt(i)
@@ -89,4 +92,12 @@ function usual(part: string, otherwise: string): string {
   const crlf = part.split('\r\n').length - 1
   const lf = part.split('\n').length - 1 - crlf
   return crlf === lf ? otherwise : crlf > lf ? '\r\n' : '\n'
+}
+
+/** What is at each end of a payload position. */
+export const MARK = '\u00a7'
+
+/** The bytes between the marks: every second part is a position. The marks themselves are never sent. */
+export function parts({ original, utf8 }: Editable): Uint8Array[] {
+  return original.split(MARK).map((part) => encode(part, utf8))
 }

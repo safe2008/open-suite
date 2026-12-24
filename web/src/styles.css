@@ -285,3 +285,12 @@ ins, del, mark { color: inherit; text-decoration: none; }
 ins { background: color-mix(in srgb, var(--ok) 35%, transparent); }
 del { background: color-mix(in srgb, var(--bad) 35%, transparent); }
 mark { background: color-mix(in srgb, var(--warn) 35%, transparent); }
+.page > main.intruder { grid-template-columns: minmax(0, 1fr) minmax(280px, 380px); }
+.intruder .editor { flex: 1; min-height: 0; margin: 0; padding: 10px 14px; border: 0; border-top: 1px solid var(--line); border-radius: 0; font-family: var(--mono); resize: none; }
+.intruder .target { width: 280px; }
+.payloads { overflow: auto; padding: 12px 14px; border-left: 1px solid var(--line); }
+.payloads h2 { font-size: 15px; color: var(--strong); }
+.payloads fieldset { margin: 12px 0 0; padding: 8px 12px 12px; border: 1px solid var(--line); border-radius: 6px; }
+.payloads textarea { width: 100%; box-sizing: border-box; margin-top: 8px; font-family: var(--mono); resize: vertical; }
+.numbers { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.sort { padding: 0; border: 0; background: none; font-weight: inherit; }

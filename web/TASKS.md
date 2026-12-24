@@ -29,7 +29,7 @@ finishes it, with its tests. The main features of every tool come first, in this
   - [x] Issues with their evidence, and marking false positives
 - [x] Decoder: chained encoding, decoding and hashing
 - [x] Comparer: word and byte differences
-- [ ] Intruder: four attack types, simple list and number payloads, results
+- [x] Intruder: four attack types, simple list and number payloads, results
 - [ ] Proxy: WebSocket history, intercept rules, match and replace, listeners
 - [ ] Repeater: send history, tab groups
 - [ ] Sequencer: token analysis
@@ -50,7 +50,7 @@ finishes it, with its tests. The main features of every tool come first, in this
 - [ ] Dashboard: live crawl view, more live tasks, custom scan configurations, recorded logins, API definitions, reports
 - [ ] Decoder: encryption, signed tokens, saved recipes
 - [ ] Comparer: ignoring parts, comparing by meaning
-- [ ] Intruder: the other payload types, payload processing, saved attacks
+- [ ] Intruder: resource pools, response matching, redirects, the other payload types, payload processing, saved attacks
 - [ ] Sequencer: live capture
 - [ ] Settings: configuration library, hotkeys, every remaining page
 - [ ] Projects: rename, save a copy, import, size

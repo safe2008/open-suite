@@ -1,6 +1,5 @@
 package opensuite.web;
 
-import opensuite.core.HttpService;
 import opensuite.core.Issue;
 import opensuite.core.Json;
 import opensuite.core.JsonValue;
@@ -147,51 +146,26 @@ final class TasksApi {
 
     /** Start the scan the page describes, and give the number of its task. */
     int start(String json) {
-        JsonValue wanted = object(json);
+        JsonValue wanted = Wire.object(json);
         List<String> urls = new ArrayList<>();
-        for (JsonValue url : list(wanted, "urls")) urls.add(address(url.asString()));
+        for (JsonValue url : Wire.list(wanted, "urls")) {
+            Wire.address(url.asString());
+            urls.add(url.asString().trim());
+        }
         if (urls.isEmpty()) throw new IllegalArgumentException("Write an address to scan.");
         if (urls.size() > MOST_ADDRESSES) throw new IllegalArgumentException("A scan takes at most " + MOST_ADDRESSES + " addresses.");
-        String configuration = text(wanted, "configuration");
+        String configuration = Wire.text(wanted, "configuration");
         if (!ScanConfig.PRESET_NAMES.contains(configuration)) throw new IllegalArgumentException("There is no such scan configuration.");
         requireEngine();
-        JsonValue audit = wanted.get("audit");
-        ScanRunner.Job job = ScanRunner.Job.of(urls, audit != null && audit.isBoolean() && audit.asBoolean(), ScanConfig.preset(configuration));
-        String username = text(wanted, "username");
+        ScanRunner.Job job = ScanRunner.Job.of(urls, Wire.flag(wanted, "audit"), ScanConfig.preset(configuration));
+        String username = Wire.text(wanted, "username");
         if (!username.isEmpty()) {
             ScanAuth login = new ScanAuth();
             login.mode = ScanAuth.Mode.CREDENTIALS;
             login.username = username;
-            login.password = text(wanted, "password");
+            login.password = Wire.text(wanted, "password");
             job = job.with(login);
         }
         return session.scans().start(job).task().number;
-    }
-
-    private static JsonValue object(String json) {
-        try {
-            JsonValue v = JsonValue.parse(json);
-            if (v.isObject()) return v;
-        } catch (RuntimeException ignored) { }   // said below, without the parser's own words
-        throw new IllegalArgumentException("The scan could not be read.");
-    }
-
-    private static List<JsonValue> list(JsonValue in, String name) {
-        JsonValue v = in.get(name);
-        return v == null || !v.isArray() ? List.of() : v.asArray();
-    }
-
-    private static String text(JsonValue in, String name) {
-        JsonValue v = in.get(name);
-        return v == null || !v.isString() ? "" : v.asString();
-    }
-
-    private static String address(String given) {
-        String url = given == null ? "" : given.trim();
-        String lower = url.toLowerCase(java.util.Locale.ROOT);
-        HttpService service = lower.startsWith("http://") || lower.startsWith("https://") ? HttpService.parse(url) : null;
-        if (service == null || service.host().isBlank() || url.chars().anyMatch(c -> c <= ' '))
-            throw new IllegalArgumentException("\"" + url + "\" is not an address to scan. Use the form https://host/path.");
-        return url;
     }
 }
