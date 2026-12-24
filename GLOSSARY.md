@@ -23,3 +23,23 @@ _Avoid_: Web UI, dashboard, SaaS
 **Target**:
 A web application being tested with Open Suite.
 _Avoid_: Web app, site
+
+**Tool**:
+One of the tabs of Open Suite, such as Proxy or Repeater, in either front end.
+_Avoid_: Module, page, feature
+
+**Task**:
+Work Open Suite does by itself and lists on the Dashboard: a Scan or a Live Task.
+_Avoid_: Job, process
+
+**Scan**:
+A Task that crawls or audits chosen addresses and ends.
+_Avoid_: Spider, attack
+
+**Live Task**:
+A Task that looks at the Proxy's traffic as it passes, for as long as it is capturing.
+_Avoid_: Passive scan, background scan
+
+**Issue**:
+A weakness found in a Target, with the evidence for it.
+_Avoid_: Finding, alert, vulnerability

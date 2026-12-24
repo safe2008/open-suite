@@ -176,3 +176,42 @@ export async function changeRepeaterTab(
 ): Promise<void> {
   await ask(`/api/repeater/${id}/${what}?${new URLSearchParams(query)}`, { method: 'POST' })
 }
+
+export interface EventLog {
+  total: number
+  events: { time: number; tool: string; message: string; repeats: number }[]
+}
+
+export interface Issue {
+  key: string
+  title: string
+  severity: string
+  confidence: string
+  host: string
+  path: string
+  time: number
+}
+
+export interface Issues {
+  total: number
+  issues: Issue[]
+}
+
+export interface Memory {
+  used: number
+  of: number
+  /** Whether everything Open Suite started is counted, out of the computer's memory. */
+  whole: boolean
+}
+
+export async function getEventLog(signal?: AbortSignal): Promise<EventLog> {
+  return (await get('/api/eventlog', signal)).json()
+}
+
+export async function getIssues(signal?: AbortSignal): Promise<Issues> {
+  return (await get('/api/issues', signal)).json()
+}
+
+export async function getMemory(signal?: AbortSignal): Promise<Memory> {
+  return (await get('/api/memory', signal)).json()
+}

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import http from 'node:http'
@@ -83,6 +83,9 @@ test.afterAll(() => {
   rmSync(home, { recursive: true, force: true })
 })
 
+/** A tool's tab; some menus have the same name. */
+const tool = (page: Page, name: string) => page.getByRole('navigation', { name: 'Tools' }).getByRole('button', { name })
+
 test('traffic through the proxy shows up live, can be read, and is there after a restart', async ({ page }) => {
   const refused: string[] = []
   page.on('console', (m) => m.type() === 'error' && refused.push(m.text()))
@@ -123,7 +126,7 @@ test('traffic through the proxy shows up live, can be read, and is there after a
 test('a request is held, edited in one tab and gone from the other', async ({ page, context }) => {
   const { link, proxyPort } = await start()
   await page.goto(link)
-  await page.getByRole('button', { name: 'Intercept' }).click()
+  await page.getByRole('button', { name: 'Intercept', exact: true }).click()
   await page.getByRole('button', { name: 'Intercept is off' }).click()
   await expect(page.getByRole('button', { name: 'Intercept is on' })).toBeVisible()
   const other = await context.newPage()
@@ -142,7 +145,7 @@ test('a request is held, edited in one tab and gone from the other', async ({ pa
   await message.fill((await message.inputValue()).replace('/secret', '/changed'))
   // A draft outlives a look at another message and at another page.
   await held.filter({ hasText: '/second' }).getByRole('button').click()
-  await page.getByRole('button', { name: 'History' }).click()
+  await page.getByRole('button', { name: 'HTTP history' }).click()
   await page.getByRole('button', { name: /^Intercept\s*2$/ }).click()
   await held.filter({ hasText: '/secret' }).getByRole('button').click()
   await expect(message).toHaveValue(/^GET \/changed /)
@@ -175,7 +178,7 @@ test('a request is repeated with an edit, in step with another window, and kept'
 
   const second = await context.newPage()
   await second.goto(new URL('/', first.link).href)
-  await second.getByRole('button', { name: 'Repeater', exact: true }).click()
+  await tool(second, 'Repeater').click()
   await expect(second.getByLabel('Request to send')).toHaveValue(/^GET \/other /)
   await second.getByLabel('Request to send').fill('GET /missing HTTP/1.1\nHost: x\n\n')
   await expect(request).toHaveValue(/^GET \/missing /)
@@ -194,8 +197,46 @@ test('a request is repeated with an edit, in step with another window, and kept'
   await stop()
   const again = await start()
   await page.goto(again.link)
-  await page.getByRole('button', { name: 'Repeater', exact: true }).click()
+  await tool(page, 'Repeater').click()
   await page.getByRole('button', { name: 'lookup' }).click()
   await expect(request).toHaveValue(/^GET \/missing /)
   await expect(response).toContainText('404 Not Found')
+})
+
+test("the frame is the desktop's: menus, tabs, themes and the status bar", async ({ page }) => {
+  const refused: string[] = []
+  page.on('console', (m) => m.type() === 'error' && refused.push(m.text()))
+  const { link } = await start()
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(link)
+  await expect(page.getByRole('navigation', { name: 'Tools' }).getByRole('button')).toHaveText([
+    'Dashboard', 'Target', 'Proxy', 'Intruder', 'Repeater', 'Collaborator', 'Sequencer', 'Decoder', 'Comparer',
+    'Logger', 'Organizer', 'Agents', 'Locator', 'Extensions', 'Discover',
+  ])
+  await expect(page.getByText(/^Memory: [\d.]+[MG]B of [\d.]+GB/)).toBeVisible()
+
+  await tool(page, 'Sequencer').click()
+  await expect(page.getByText('This is not in the Web App yet.')).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Sequencer' })).toBeVisible()
+  await page.getByRole('button', { name: 'All issues' }).click()
+  await expect(page.getByRole('region', { name: 'All issues' })).toContainText('No issues were found.')
+
+  const back = () => page.evaluate(() => getComputedStyle(document.documentElement).backgroundColor)
+  expect(await back()).toBe('rgb(43, 43, 43)')
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-frame.png') })
+  await page.getByRole('button', { name: 'View', exact: true }).click()
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-menu.png') })
+  await page.getByRole('menuitemradio', { name: 'Light theme' }).click()
+  expect(await back()).toBe('rgb(255, 255, 255)')
+  await page.reload()
+  expect(await back()).toBe('rgb(255, 255, 255)')
+
+  // By keyboard: the first thing that can be chosen has the focus, and Escape gives it back.
+  await page.getByRole('button', { name: 'Open Suite', exact: true }).press('Enter')
+  await expect(page.getByRole('menuitem', { name: 'Settings' })).toBeFocused()
+  await expect(page.getByRole('menuitem', { name: 'Search' })).toHaveAttribute('aria-disabled', 'true')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('button', { name: 'Open Suite', exact: true })).toBeFocused()
+  expect(refused).toEqual([])
 })

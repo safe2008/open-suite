@@ -1,0 +1,60 @@
+# Web App tasks
+
+What the Web App has, and what it still lacks beside the desktop application. A task is ticked in the commit that
+finishes it, with its tests. The main features of every tool come first, in this order; the rest are under
+[Later](#later).
+
+## Main features
+
+- [x] Projects: open and save, one Open Suite at a time, autosave
+- [x] Sign-in with a one-time link, and live updates in every tab
+- [x] Proxy: HTTP history with filters, requests and responses
+- [x] Proxy: hold requests and responses; edit, forward or drop them
+- [x] Repeater: tabs, send, cancel, HTTP/1 and HTTP/2
+- [x] App frame
+  - [x] Menu bar, the desktop's tabs in the desktop's order, unfinished ones saying so
+  - [x] Dark and light theme in the desktop's colours
+  - [x] Status bar: event log, all issues, memory
+- [ ] Target
+  - [ ] Site map tree with its requests and issues
+  - [ ] Scope editor
+- [ ] Logger: all tools' traffic, filtered
+- [ ] Organizer: saved items, notes, send to Repeater
+- [ ] Dashboard
+  - [ ] Launching scans moved to the Core and used by both applications
+  - [ ] New scan: addresses, crawl or audit, preset configuration, simple login
+  - [ ] Task cards: pause, resume, cancel, issue counts
+  - [ ] Live tasks: passive crawl and live audit, on from the start
+  - [ ] Task details: summary, audit items, issues, event log, logger, audit log
+  - [ ] Issues with their evidence, and marking false positives
+- [ ] Decoder: chained encoding, decoding and hashing
+- [ ] Comparer: word and byte differences
+- [ ] Intruder: four attack types, simple list and number payloads, results
+- [ ] Proxy: WebSocket history, intercept rules, match and replace, listeners
+- [ ] Repeater: send history, tab groups
+- [ ] Sequencer: token analysis
+- [ ] Collaborator: generate addresses, poll for interactions
+- [ ] Locator: search the traffic
+- [ ] Settings: the options the tools above use
+- [ ] Agents: turn them on and off
+- [ ] Extensions: list the scripts and extensions
+- [ ] Discover: links to the guides
+
+## Later
+
+- [ ] Proxy: hold WebSocket messages, open the built-in browser
+- [ ] Repeater: group send, WebSocket tabs, comparing responses
+- [ ] Target: site map comparison, issue definitions
+- [ ] Dashboard: custom scan configurations, recorded logins, API definitions, reports
+- [ ] Intruder: the other payload types, payload processing, saved attacks
+- [ ] Sequencer: live capture
+- [ ] Settings: configuration library, hotkeys, every remaining page
+- [ ] Projects: rename, save a copy, import, size
+- [ ] Search over everything
+- [ ] Diagnostics and browser health check
+
+## Desktop application only
+
+- Tabs and windows that extensions add: they are made of the desktop's own components
+- Clean Open Suite from computer
+- Text size: use the browser's zoom

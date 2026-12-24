@@ -5,7 +5,9 @@ import com.sun.net.httpserver.HttpServer;
 import opensuite.core.Debug;
 import opensuite.core.Json;
 import opensuite.core.LogEntry;
+import opensuite.core.SuiteContext;
 import opensuite.repeater.RepeaterSession;
+import opensuite.web.Changes.Topic;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -15,9 +17,11 @@ import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
@@ -48,7 +52,10 @@ import java.util.regex.Pattern;
  * POST /api/repeater/{id}/request?revision=   replace the request with the body, if it is still that revision
  * POST /api/repeater/{id}/send?mode=   send it over HTTP/1 or 2; also /cancel, /close, /title?title= and
  *                                      /target?host=&amp;port=&amp;secure=
- * GET /api/events                      Server-Sent Events: "history", "intercept" or "repeater" whenever that changed
+ * GET /api/eventlog                    what Open Suite has reported, newest first
+ * GET /api/issues                      every issue, most serious first
+ * GET /api/memory                      the memory in use
+ * GET /api/events                      Server-Sent Events: the name of each {@link Changes.Topic} whenever it changed
  * GET /api/ca.cer                      the proxy's CA certificate
  * </pre>
  */
@@ -75,7 +82,9 @@ public final class WebServer implements AutoCloseable {
     private final WebSession session;
     private final HistoryApi history;
     private final RepeaterApi repeater;
+    private final SuiteApi suite;
     private final Changes changes = new Changes();
+    private final SuiteContext.AlertListener eventLogged = a -> changes.changed(Topic.EVENTLOG);
     private final Semaphore streams = new Semaphore(MOST_STREAMS);
     private final HttpServer server;
     private final ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor();
@@ -94,9 +103,12 @@ public final class WebServer implements AutoCloseable {
         this.repeater = new RepeaterApi(session.repeater());
         this.server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 0);
         this.access = new Access(server.getAddress().getPort());
+        this.suite = new SuiteApi(session.context());
         session.context().store().addListener(changes);
-        session.interceptor().onChange(changes::interceptChanged);
-        session.repeater().onChange(changes::repeaterChanged);
+        session.context().addIssueListener(changes);
+        session.context().addAlertListener(eventLogged);
+        session.interceptor().onChange(() -> changes.changed(Topic.INTERCEPT));
+        session.repeater().onChange(() -> changes.changed(Topic.REPEATER));
         server.setExecutor(threads);
         server.createContext("/", this::handle);
         server.start();
@@ -109,6 +121,8 @@ public final class WebServer implements AutoCloseable {
 
     @Override public void close() {
         session.context().store().removeListener(changes);
+        session.context().removeIssueListener(changes);
+        session.context().removeAlertListener(eventLogged);
         server.stop(0);
         threads.shutdownNow();
     }
@@ -247,6 +261,9 @@ public final class WebServer implements AutoCloseable {
             case "/api/history" -> send(ex, 200, JSON, bytes(history.list(HistoryApi.Filter.from(query(ex)))));
             case "/api/intercept" -> send(ex, 200, JSON, bytes(session.interceptor().json()));
             case "/api/repeater" -> send(ex, 200, JSON, bytes(repeater.json()));
+            case "/api/eventlog" -> send(ex, 200, JSON, bytes(suite.eventLog()));
+            case "/api/issues" -> send(ex, 200, JSON, bytes(suite.issues()));
+            case "/api/memory" -> send(ex, 200, JSON, bytes(SuiteApi.memory()));
             case "/api/events" -> events(ex);
             case "/api/ca.cer" -> certificate(ex);
             case "/" -> page(ex, "/index.html");
@@ -302,14 +319,12 @@ public final class WebServer implements AutoCloseable {
             ex.sendResponseHeaders(200, 0);
             OutputStream out = ex.getResponseBody();
             // Sent at once, so a tab that lost the connection catches up on what it missed.
-            Changes.Stamps seen = changes.stamps();
-            write(out, event("history") + event("intercept") + event("repeater"));
+            Map<Topic, Long> seen = changes.counts();
+            write(out, events(EnumSet.allOf(Topic.class)));
             while (true) {
-                Changes.Stamps now = changes.await(seen, KEEP_ALIVE_MILLIS);
-                String said = (now.history() == seen.history() ? "" : event("history"))
-                        + (now.intercept() == seen.intercept() ? "" : event("intercept"))
-                        + (now.repeater() == seen.repeater() ? "" : event("repeater"));
-                write(out, said.isEmpty() ? ": still here\n\n" : said);
+                Map<Topic, Long> now = changes.await(seen, KEEP_ALIVE_MILLIS);
+                Set<Topic> changed = Changes.between(seen, now);
+                write(out, changed.isEmpty() ? ": still here\n\n" : events(changed));
                 seen = now;
                 Thread.sleep(LEAST_GAP_MILLIS);
             }
@@ -320,7 +335,11 @@ public final class WebServer implements AutoCloseable {
         }
     }
 
-    private static String event(String name) { return "event: " + name + "\ndata: {}\n\n"; }
+    private static String events(Set<Topic> topics) {
+        StringBuilder b = new StringBuilder();
+        for (Topic t : topics) b.append("event: ").append(t.event()).append("\ndata: {}\n\n");
+        return b.toString();
+    }
 
     private static void page(HttpExchange ex, String path) throws IOException {
         if (path.startsWith("/api/") || !PAGE.matcher(path).matches()) { error(ex, 404, "There is nothing at this address."); return; }

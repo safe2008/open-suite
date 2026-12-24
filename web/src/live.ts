@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError } from './api'
 
 export type Connection = 'connecting' | 'live' | 'lost' | 'signed-out'
-export type Topic = 'history' | 'intercept' | 'repeater'
+const TOPICS = ['history', 'intercept', 'repeater', 'eventlog', 'issues'] as const
+export type Topic = (typeof TOPICS)[number]
 
 export interface Live {
   connection: Connection
@@ -13,15 +14,13 @@ export interface Live {
 /** The one event stream of this tab. */
 export function useLive(): Live {
   const [connection, setConnection] = useState<Connection>('connecting')
-  const listeners = useRef<Record<Topic, Set<() => void>>>({ history: new Set(), intercept: new Set(), repeater: new Set() })
+  const listeners = useRef(new Map<Topic, Set<() => void>>(TOPICS.map((t) => [t, new Set()])))
 
   useEffect(() => {
     const events = new EventSource('/api/events')
-    const tell = (topic: Topic) => listeners.current[topic].forEach((l) => l())
+    const tell = (topic: Topic) => listeners.current.get(topic)?.forEach((l) => l())
     events.addEventListener('open', () => setConnection('live'))
-    events.addEventListener('history', () => tell('history'))
-    events.addEventListener('intercept', () => tell('intercept'))
-    events.addEventListener('repeater', () => tell('repeater'))
+    for (const topic of TOPICS) events.addEventListener(topic, () => tell(topic))
     events.addEventListener('error', () => {
       setConnection((now) => (now === 'signed-out' ? now : 'lost'))
       // The browser does not try again after a refusal; asking for the data finds out why.
@@ -31,7 +30,7 @@ export function useLive(): Live {
   }, [])
 
   const subscribe = useCallback((topic: Topic, listener: () => void) => {
-    const set = listeners.current[topic]
+    const set = listeners.current.get(topic)!
     set.add(listener)
     return () => void set.delete(listener)
   }, [])

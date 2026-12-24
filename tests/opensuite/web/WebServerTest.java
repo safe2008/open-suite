@@ -5,6 +5,7 @@ import opensuite.core.JsonValue;
 import opensuite.core.LogEntry;
 import opensuite.core.HttpMessage;
 import opensuite.core.HttpService;
+import opensuite.core.Issue;
 import opensuite.testkit.Expect;
 import opensuite.testkit.Harness;
 
@@ -97,6 +98,7 @@ public final class WebServerTest {
         traffic();
         intercept();
         repeater();
+        frame();
         options();
     }
 
@@ -361,6 +363,31 @@ public final class WebServerTest {
                 Expect.isTrue(ask(server.port(), "GET", "/api/repeater/" + tab.get("id").asInt() + "/request", cookie).body().startsWith("GET /edited "), "its edit");
             });
         });
+    }
+
+    private void frame() {
+        Harness.test("the event log is newest first and the issues most serious first", () -> serving(null, folder(), (session, server) -> {
+            String cookie = cookie(server);
+            var ctx = session.context();
+            ctx.alert("proxy", "first");
+            ctx.alert("scanner", "a \"second\"");
+            ctx.alert("scanner", "a \"second\"");
+            JsonValue log = JsonValue.parse(ask(server.port(), "GET", "/api/eventlog", cookie).body());
+            Expect.equal(log.get("events").at(0).get("message").asString(), "a \"second\"", "the newest");
+            Expect.equal(log.get("events").at(0).get("repeats").asInt(), 2, "said twice, listed once");
+            HttpService shop = new HttpService("shop.test", 443, true);
+            ctx.addIssue(Issue.builder("Low one").severity(Issue.Severity.LOW).service(shop).path("/a").build());
+            ctx.addIssue(Issue.builder("High one").severity(Issue.Severity.HIGH).service(shop).path("/b").build());
+            Issue wrong = Issue.builder("Not one").severity(Issue.Severity.HIGH).service(shop).path("/c").build();
+            wrong.setFalsePositive(true);
+            ctx.addIssue(wrong);
+            JsonValue issues = JsonValue.parse(ask(server.port(), "GET", "/api/issues", cookie).body());
+            Expect.equal(issues.get("total").asInt(), 3, "all of them");
+            Expect.equal(issues.get("issues").at(0).get("title").asString(), "High one", "the most serious");
+            Expect.equal(issues.get("issues").at(2).get("severity").asString(), "False positive", "what was ruled out is last");
+            Expect.equal(ask(server.port(), "GET", "/api/memory", cookie).status(), 200, "the memory");
+            Expect.equal(ask(server.port(), "GET", "/api/issues").status(), 401, "not without signing in");
+        }));
     }
 
     private static void waitForEvent(BufferedReader lines) throws Exception {
