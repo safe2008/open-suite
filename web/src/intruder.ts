@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import type { AttackOptions, GrepMatch, ResourcePool } from './api'
 import { toEditable, type Editable } from './edit'
 
 export const ATTACK_TYPES = {
@@ -17,17 +18,36 @@ export interface PayloadSet {
   to: string
   step: string
   hex: boolean
+  /** The characters URL-encoded in each finished payload; empty for none. */
+  encode: string
 }
 
 export interface Draft {
   id: number
   target: string
+  updateHost: boolean
   request: Editable
   type: AttackType
   sets: PayloadSet[]
+  pool: ResourcePool
+  options: AttackOptions
+  grep: GrepMatch
 }
 
-export const NEW_SET: PayloadSet = { kind: 'list', list: '', from: '1', to: '100', step: '1', hex: false }
+/** The characters Burp URL-encodes by default, so a payload travels unchanged in the request. */
+export const DEFAULT_ENCODE = '.\\=<>?+&*;:"{}|^`#'
+
+export const NEW_SET: PayloadSet = { kind: 'list', list: '', from: '1', to: '100', step: '1', hex: false, encode: DEFAULT_ENCODE }
+
+export const DEFAULT_POOL: ResourcePool = { concurrent: 10, delayMs: 0 }
+export const DEFAULT_OPTIONS: AttackOptions = { baseline: false, storeResponses: true, retries: 0, redirects: 'never' }
+export const DEFAULT_GREP: GrepMatch = {
+  enabled: false,
+  items: ['error', 'exception', 'illegal', 'invalid', 'fail', 'stack', 'access', 'directory', 'file', 'not found', 'unknown', 'SQL', 'ODBC', 'syntax', 'ORA-'].join('\n'),
+  regex: false,
+  caseSensitive: false,
+  excludeHeaders: true,
+}
 
 /** Sniper and Battering ram use one set for all positions. */
 export const setsNeeded = (type: AttackType, positions: number): number =>
@@ -46,7 +66,7 @@ function change(to: readonly Draft[]) {
 /** Gives the id of the new tab. */
 export function sendToIntruder(target: string, bytes: Uint8Array): number {
   const id = ++lastId
-  change([...drafts, { id, target, request: toEditable(bytes), type: 'SNIPER', sets: [NEW_SET] }])
+  change([...drafts, { id, target, updateHost: true, request: toEditable(bytes), type: 'SNIPER', sets: [NEW_SET], pool: DEFAULT_POOL, options: DEFAULT_OPTIONS, grep: DEFAULT_GREP }])
   return id
 }
 

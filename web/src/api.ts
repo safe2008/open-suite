@@ -617,16 +617,62 @@ export type SortKey = 'number' | 'payload' | 'status' | 'length' | 'millis'
 
 export interface AttackResults {
   attack: Attack
+  /** A grep-match expression for each flag column, in order. */
+  grep: string[]
   matched: number
-  results: { number: number; payload: string; status: number; length: number; millis: number; error: string }[]
+  results: { number: number; payload: string; status: number; length: number; millis: number; error: string; flags: boolean[] }[]
+}
+
+export interface ResourcePool {
+  /** Requests in flight at once. */
+  concurrent: number
+  /** Milliseconds to wait between requests. */
+  delayMs: number
+}
+
+export type Redirects = 'never' | 'onsite' | 'inscope' | 'always'
+
+export interface AttackOptions {
+  baseline: boolean
+  storeResponses: boolean
+  retries: number
+  redirects: Redirects
+}
+
+export interface GrepMatch {
+  enabled: boolean
+  /** One expression to a line. */
+  items: string
+  regex: boolean
+  caseSensitive: boolean
+  excludeHeaders: boolean
+}
+
+export interface PayloadList {
+  name: string
+  description: string
+  items: string[]
+}
+
+export interface PayloadListGroup {
+  name: string
+  lists: PayloadList[]
+}
+
+export async function getPayloadLists(signal?: AbortSignal): Promise<{ groups: PayloadListGroup[] }> {
+  return (await get('/api/attacks/lists', signal)).json()
 }
 
 interface AttackWanted {
   target: string
   type: string
+  updateHost: boolean
   /** The bytes between the marks. */
   request: Uint8Array[]
-  sets: { kind: 'list' | 'numbers'; list: string; from: string; to: string; step: string; hex: boolean }[]
+  pool: ResourcePool
+  options: AttackOptions
+  grep: GrepMatch
+  sets: { kind: 'list' | 'numbers'; list: string; from: string; to: string; step: string; hex: boolean; encode: string }[]
 }
 
 export async function getAttacks(signal?: AbortSignal): Promise<{ attacks: Attack[] }> {
@@ -647,13 +693,18 @@ export async function changeAttack(id: number, what: 'pause' | 'resume' | 'stop'
 }
 
 /** Gives the id of the attack. */
-export async function startAttack({ target, type, request, sets }: AttackWanted): Promise<number> {
+export async function startAttack({ target, type, updateHost, request, pool, options, grep, sets }: AttackWanted): Promise<number> {
+  const lines = (text: string): string[] => text.replace(/\n$/, '').split('\n').filter((_, i, all) => all.length > 1 || all[i] !== '')
   const body = JSON.stringify({
     target,
     type,
+    updateHost,
     request: request.map(toBase64),
+    pool,
+    options,
+    grep: { ...grep, items: lines(grep.items) },
     // An empty line at the end is how a list is typed, and not a payload.
-    sets: sets.map(({ list, ...set }) => ({ ...set, items: list.replace(/\n$/, '').split('\n').filter((_, i, all) => all.length > 1 || all[i] !== '') })),
+    sets: sets.map(({ list, ...set }) => ({ ...set, items: lines(list) })),
   })
   const response = await ask('/api/attacks', { method: 'POST', body })
   return ((await response.json()) as { id: number }).id

@@ -1,8 +1,8 @@
-import { useCallback, useRef, useState } from 'react'
-import { changeAttack, getAttack, getAttackMessage, getAttacks, startAttack, type Attack, type AttackResults, type SortKey } from './api'
+import { useCallback, useState } from 'react'
+import { changeAttack, getAttack, getAttackMessage, getAttacks, type Attack, type AttackResults, type SortKey } from './api'
 import { utf8 } from './bytes'
-import { MARK, parts, retype } from './edit'
-import { ATTACK_TYPES, changeDraft, closeDraft, NEW_SET, sendToIntruder, setsNeeded, useDrafts, type AttackType, type Draft, type PayloadSet } from './intruder'
+import { IntruderConfig } from './IntruderConfig'
+import { sendToIntruder, useDrafts } from './intruder'
 import { useAction, useLiveData, type Live } from './live'
 import { MessageView } from './MessageView'
 
@@ -42,120 +42,13 @@ export function IntruderPage({ live }: { live: Live }) {
         </p>
       )}
       {attack && <Results key={attack.id} live={live} attack={attack} onAct={act} />}
-      {draft && <Configuration key={draft.id} draft={draft} onStarted={(id) => setShown({ attack: id })} />}
+      {draft && <IntruderConfig key={draft.id} draft={draft} onStarted={(id) => setShown({ attack: id })} />}
       {!attack && !draft && (
         <main>
           <p className="empty">Choose a request in the history and send it here, or start with a new tab.</p>
         </main>
       )}
     </>
-  )
-}
-
-function Configuration({ draft, onStarted }: { draft: Draft; onStarted: (id: number) => void }) {
-  const { id, target, request, type, sets } = draft
-  const box = useRef<HTMLTextAreaElement>(null)
-  const [problem, setProblem] = useState('')
-  const [busy, setBusy] = useState(false)
-  const positions = Math.floor(request.text.split(MARK).length / 2)
-  const needed = setsNeeded(type, positions)
-  const used = Array.from({ length: needed }, (_, i) => sets[i] ?? NEW_SET)
-
-  const edit = (text: string) => changeDraft(id, { request: retype(request, text) })
-  const mark = () => {
-    const { selectionStart: from, selectionEnd: to } = box.current!
-    edit(request.text.slice(0, from) + MARK + request.text.slice(from, to) + MARK + request.text.slice(to))
-  }
-  const start = async () => {
-    setBusy(true)
-    setProblem('')
-    try {
-      onStarted(await startAttack({ target, type, request: parts(request), sets: used }))
-    } catch (failure: unknown) {
-      setProblem(failure instanceof Error ? failure.message : 'The attack was not started.')
-    }
-    setBusy(false)
-  }
-
-  return (
-    <main className="intruder">
-      <section className="contents" aria-label="Positions">
-        <div className="bar">
-          <select aria-label="Attack type" value={type} onChange={(e) => changeDraft(id, { type: e.target.value as AttackType })}>
-            {Object.entries(ATTACK_TYPES).map(([value, [label]]) => (
-              <option key={value} value={value}>
-                {label} attack
-              </option>
-            ))}
-          </select>
-          <span className="grow" />
-          <button type="button" className="primary" disabled={busy} onClick={() => void start()}>
-            Start attack
-          </button>
-          <button type="button" onClick={() => closeDraft(id)}>
-            Close tab
-          </button>
-        </div>
-        <p className="note-line quiet">{ATTACK_TYPES[type][1]}</p>
-        {problem && (
-          <p className="note" role="alert">
-            {problem}
-          </p>
-        )}
-        <div className="bar">
-          <label>
-            Target <input type="text" className="target" spellCheck={false} value={target} onChange={(e) => changeDraft(id, { target: e.target.value })} />
-          </label>
-          <button type="button" onClick={mark}>
-            Add {MARK}
-          </button>
-          <button type="button" disabled={!request.text.includes(MARK)} onClick={() => edit(request.text.replaceAll(MARK, ''))}>
-            Clear {MARK}
-          </button>
-        </div>
-        <textarea ref={box} className="editor" aria-label="Request with positions" spellCheck={false} value={request.text} onChange={(e) => edit(e.target.value)} />
-      </section>
-      <section className="payloads" aria-label="Payloads">
-        <h2>Payloads</h2>
-        <p className="quiet">
-          {positions === 0 ? `Select part of the request and choose "Add ${MARK}" to mark a position.` : `${positions} ${positions === 1 ? 'position' : 'positions'}`}
-        </p>
-        {used.map((set, i) => (
-          <PayloadSetEditor
-            key={i}
-            name={needed === 1 ? 'All positions' : `Position ${i + 1}`}
-            set={set}
-            onChange={(to) => changeDraft(id, { sets: Array.from({ length: Math.max(sets.length, needed) }, (_, k) => (k === i ? { ...set, ...to } : (sets[k] ?? NEW_SET))) })}
-          />
-        ))}
-      </section>
-    </main>
-  )
-}
-
-function PayloadSetEditor({ name, set, onChange }: { name: string; set: PayloadSet; onChange: (to: Partial<PayloadSet>) => void }) {
-  return (
-    <fieldset>
-      <legend>{name}</legend>
-      <select aria-label={`Payload type, ${name}`} value={set.kind} onChange={(e) => onChange({ kind: e.target.value as PayloadSet['kind'] })}>
-        <option value="list">Simple list</option>
-        <option value="numbers">Numbers</option>
-      </select>
-      {set.kind === 'list' ? (
-        <textarea rows={8} aria-label={`Payloads, ${name}`} placeholder="One payload to a line" spellCheck={false} value={set.list} onChange={(e) => onChange({ list: e.target.value })} />
-      ) : (
-        <div className="numbers">
-          {(['from', 'to', 'step'] as const).map((key) => (
-            <label key={key}>
-              {key} <input type="text" inputMode="decimal" size={7} value={set[key]} onChange={(e) => onChange({ [key]: e.target.value })} />
-            </label>
-          ))}
-          <label>
-            <input type="checkbox" checked={set.hex} onChange={(e) => onChange({ hex: e.target.checked })} /> Hex
-          </label>
-        </div>
-      )}
-    </fieldset>
   )
 }
 
@@ -174,6 +67,7 @@ function Results({ live, attack: { id, state, total, done, type, target }, onAct
   const load = useCallback((signal: AbortSignal) => getAttack(id, sort.by, sort.down, text, signal), [id, sort, text])
   const { data } = useLiveData<AttackResults | null>(live, 'attacks', load, null)
   const results = data?.results ?? []
+  const grep = data?.grep ?? []
   const over = state === 'Finished' || state === 'Stopped'
 
   return (
@@ -217,6 +111,11 @@ function Results({ live, attack: { id, state, total, done, type, target }, onAct
                     </button>
                   </th>
                 ))}
+                {grep.map((name, i) => (
+                  <th key={`g${i}`} className="flag" title={name}>
+                    {name}
+                  </th>
+                ))}
                 <th>Error</th>
               </tr>
             </thead>
@@ -228,6 +127,11 @@ function Results({ live, attack: { id, state, total, done, type, target }, onAct
                   <td className={`status s${Math.floor(r.status / 100)}`}>{r.status || ''}</td>
                   <td className="size">{r.length.toLocaleString()}</td>
                   <td className="size">{r.millis.toLocaleString()}</td>
+                  {grep.map((_name, i) => (
+                    <td key={`g${i}`} className="flag">
+                      {r.flags[i] ? '✓' : ''}
+                    </td>
+                  ))}
                   <td title={r.error}>{r.error}</td>
                 </tr>
               ))}

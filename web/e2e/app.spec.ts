@@ -571,7 +571,17 @@ test('a request is marked and attacked with a list of payloads', async ({ page }
   const go = page.getByRole('button', { name: 'Start attack' })
   await go.click()
   await expect(page.getByRole('alert')).toContainText('Payload set 1 is empty')
-  await page.getByLabel('Payloads, All positions').fill('red\ngreen\nblue\n')
+
+  // The Payloads panel is open; its position editor takes the list.
+  const payloads = page.getByRole('complementary', { name: 'Payloads' })
+  await payloads.getByLabel('Payloads, this position').fill('red\ngreen\nblue\n')
+  await expect(payloads.getByText('Payload count:')).toBeVisible()
+
+  // Settings panel: flag the responses that mention green, which adds a result column.
+  await page.getByRole('group', { name: 'Attack panels' }).getByRole('button', { name: 'Settings' }).click()
+  const settings = page.getByRole('complementary', { name: 'Settings' })
+  await settings.getByLabel('Flag responses matching these expressions').check()
+  await settings.getByLabel('Grep match expressions').fill('green')
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-intruder.png') })
   await go.click()
 
@@ -579,6 +589,9 @@ test('a request is marked and attacked with a list of payloads', async ({ page }
   await page.getByRole('button', { name: 'Payload', exact: true }).click()
   const rows = page.locator('tbody tr:visible')
   await expect(rows).toHaveText([/blue/, /green/, /red/])
+  // The green row is flagged in the grep column, the others are not.
+  await expect(rows.filter({ hasText: 'green' }).locator('td.flag')).toHaveText('✓')
+  await expect(rows.filter({ hasText: 'blue' }).locator('td.flag')).toHaveText('')
   await rows.nth(1).click()
   await expect(page.getByRole('region', { name: 'Response' }).last()).toContainText('page /item/green')
   await expect(page.getByRole('region', { name: 'Request' }).last()).toHaveText(/GET \/item\/green HTTP\/1\.1\s+Host: \S+\s+Connection: close\s*$/)

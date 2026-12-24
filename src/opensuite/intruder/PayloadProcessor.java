@@ -269,7 +269,7 @@ public class PayloadProcessor extends JPanel {
         return withLocation || dot < 0 ? host : host.substring(0, dot);
     }
 
-    static String urlEncode(String s, String chars) {
+    public static String urlEncode(String s, String chars) {
         StringBuilder out = new StringBuilder(s.length());
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);

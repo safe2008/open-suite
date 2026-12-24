@@ -103,6 +103,7 @@ import java.util.regex.Pattern;
  * GET /api/websockets?q=               the WebSocket messages, newest first; /{id} is what one carried
  * GET /api/attacks                     Intruder's attacks; /{id}?sort=&amp;down=&amp;q= is the results of one and
  *                                      /{id}/{number}/{request|response} one side of an exchange
+ * GET /api/attacks/lists               the bundled payload lists the "Add from list" chooser offers
  * POST /api/attacks                    start the attack in the body; /{id}/{pause|resume|stop|remove}
  * GET /api/eventlog                    what Open Suite has reported, newest first
  * GET /api/issues                      every issue, most serious first
@@ -667,6 +668,7 @@ public final class WebServer implements AutoCloseable {
             case "/api/proxy" -> send(ex, 200, JSON, bytes(proxy.json()));
             case "/api/websockets" -> send(ex, 200, JSON, bytes(proxy.webSockets(query(ex).get("q"))));
             case "/api/attacks" -> send(ex, 200, JSON, bytes(attacks.list()));
+            case "/api/attacks/lists" -> send(ex, 200, JSON, bytes(attacks.predefined()));
             case "/api/tasks" -> send(ex, 200, JSON, bytes(tasks.list()));
             case "/api/decoder" -> send(ex, 200, JSON, bytes(DataApi.transforms()));
             case "/api/organizer" -> send(ex, 200, JSON, bytes(organizer.list()));

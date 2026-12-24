@@ -30,6 +30,9 @@ finishes it, with its tests. The main features of every tool come first, in this
 - [x] Decoder: chained encoding, decoding and hashing
 - [x] Comparer: word and byte differences
 - [x] Intruder: four attack types, simple list and number payloads, results
+  - [x] Update Host header toggle, built-in payload lists, URL-encoding
+  - [x] Resource pool (concurrency, delay), settings (baseline, store responses, retries, redirects)
+  - [x] Grep-Match: flag responses, with a result column for each expression
 - [x] Proxy: WebSocket history, intercept rules, match and replace, listeners
 - [x] Repeater: send history, tab groups
 - [x] Repeater: messages laid out, raw, in hex and rendered, searched, and taken apart in an Inspector
@@ -51,7 +54,7 @@ finishes it, with its tests. The main features of every tool come first, in this
 - [ ] Dashboard: live crawl view, more live tasks, custom scan configurations, recorded logins, API definitions, reports
 - [ ] Decoder: encryption, signed tokens, saved recipes
 - [ ] Comparer: ignoring parts, comparing by meaning
-- [ ] Intruder: resource pools, response matching, redirects, the other payload types, payload processing, saved attacks
+- [ ] Intruder: new resource pools and pool library, grep-extract and grep-payloads, auto-pause, the other payload types, payload processing rules, saved attacks
 - [ ] Sequencer: live capture, choosing which tests are run
 - [ ] Locator: watches
 - [ ] Settings: configuration library, hotkeys, every remaining page
