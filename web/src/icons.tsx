@@ -99,3 +99,59 @@ export const Cross = () => (
     <path d="M5 5l10 10M15 5L5 15" />
   </Icon>
 )
+
+export const Single = () => (
+  <Icon>
+    <path d="M4 5h12v10H4z" fill="currentColor" stroke="none" />
+  </Icon>
+)
+
+export const Plus = () => (
+  <Icon>
+    <path d="M10 4v12M4 10h12" />
+  </Icon>
+)
+
+export const ChevronLeft = () => (
+  <Icon>
+    <path d="M12 5l-5 5 5 5" />
+  </Icon>
+)
+
+export const ChevronRight = () => (
+  <Icon>
+    <path d="M8 5l5 5-5 5" />
+  </Icon>
+)
+
+export const ChevronDown = () => (
+  <Icon>
+    <path d="M5 8l5 5 5-5" />
+  </Icon>
+)
+
+export const Pencil = () => (
+  <Icon>
+    <path d="M3.5 16.5l1-4L13.6 3.4l3 3L7.5 15.5zM11.8 5.2l3 3" />
+  </Icon>
+)
+
+export const Wrap = () => (
+  <Icon>
+    <path d="M3 5h14M3 10h11.5a2.5 2.5 0 0 1 0 5H10M12 13l-2 2 2 2M3 15h3.5" />
+  </Icon>
+)
+
+export const Lines = () => (
+  <Icon>
+    <path d="M3.5 5.5h13M3.5 10h13M3.5 14.5h13" />
+  </Icon>
+)
+
+export const Section = () => (
+  <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true">
+    <text x="10" y="15" textAnchor="middle" fontSize="16" fontWeight="600" fill="currentColor">
+      §
+    </text>
+  </svg>
+)

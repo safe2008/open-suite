@@ -229,9 +229,11 @@ test('a request is repeated with an edit, in step with another window, and kept'
   await expect(response).toContainText('404 Not Found')
   await expect(second.locator('.exchange').getByRole('region', { name: 'Response' })).toContainText('404 Not Found')
 
+  await page.getByRole('button', { name: 'Tab settings' }).click()
   await page.getByLabel('Tab name').fill('lookup')
   await page.getByLabel('Tab name').press('Enter')
   await expect(page.getByRole('button', { name: 'lookup' })).toBeVisible()
+  await page.keyboard.press('Escape')
   await page.getByLabel('Target').fill('not a target')
   await page.getByLabel('Target').press('Enter')
   await expect(page.getByRole('alert')).toContainText('Write the target as')
@@ -425,7 +427,7 @@ test('several items of the history are marked, sent and deleted from its menu', 
   await expect(page.getByLabel('Data to decode or encode')).toHaveValue(/^GET \/c /)
   await tool(page, 'Proxy').click()
   await choose('Send to Repeater')
-  await expect(page.getByRole('group', { name: 'Repeater tabs' }).getByRole('button')).toHaveCount(3)
+  await expect(page.getByRole('group', { name: 'Repeater tabs' }).locator('.tab')).toHaveCount(2)
   await tool(page, 'Proxy').click()
 
   // One that is not chosen is chosen by the click, and the others no longer are.
@@ -700,21 +702,90 @@ test('repeater goes back through its sends and keeps tabs in groups', async ({ p
   await page.getByRole('button', { name: 'Previous send' }).click()
   await expect(request).toHaveValue(/^GET \/first/)
   await expect(response).toContainText('page /first')
-  await expect(page.getByLabel('Send shown')).toHaveText('1 of 3')
+  await expect(page.getByLabel('Send shown')).toHaveText('1/3')
   await page.getByRole('button', { name: 'Next send' }).click()
   await expect(request).toHaveValue(/^GET \/second/)
   await page.getByRole('button', { name: 'Next send' }).click()
   await expect(request).toHaveValue(/^GET \/third/)
 
+  await page.getByRole('button', { name: 'Tab settings' }).click()
   await page.getByRole('combobox', { name: 'Group' }).fill('logins')
   await page.keyboard.press('Enter')
   const group = page.getByRole('group', { name: 'Group logins' })
-  await expect(group.getByRole('button')).toHaveCount(2)
+  await expect(group.locator('.tab')).toHaveCount(1)
   await page.getByRole('button', { name: 'New tab' }).click()
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-groups.png') })
   await group.getByRole('button', { name: /logins/ }).click()
   await expect(group.getByRole('button')).toHaveCount(1)
   await expect(group).toContainText('1')
+})
+
+test('Repeater shows a message laid out, raw, in hex and rendered, searches it and takes it apart', async ({ page }) => {
+  const { link, proxyPort } = await start()
+  await visit(proxyPort, '/item?q=a%20b')
+  await page.setViewportSize({ width: 1440, height: 860 })
+  await page.goto(link)
+  await page.locator('tbody tr', { hasText: '/item' }).first().click()
+  await page.getByRole('button', { name: 'Send to Repeater' }).click()
+  const request = page.getByRole('region', { name: 'Request', exact: true }).last()
+  const response = page.locator('.exchange').getByRole('region', { name: 'Response' })
+  const text = page.getByLabel('Request to send')
+  await expect(text).toHaveValue(/^GET \/item/)
+
+  // The text box has to lie exactly over the coloured lines, also where a long line breaks.
+  await text.fill(`GET /item?q=a%20b HTTP/1.1\nHost: x\nCookie: a=1; long=${'word-and more '.repeat(40)}${'x'.repeat(300)}\n\n`)
+  const heights = () => text.evaluate((box: HTMLTextAreaElement) => {
+    const lines = box.parentElement!.querySelector('pre')!.scrollHeight
+    const shown = box.style.height
+    box.style.height = '0'
+    const typed = box.scrollHeight
+    box.style.height = shown
+    return [typed, lines]
+  })
+  const [typed, lines] = await heights()
+  expect(typed).toBe(lines)
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(response).toContainText('page /item')
+  await expect(page.getByLabel('Result')).toContainText(/Done.*bytes \| [\d,]+ millis/)
+
+  await response.getByLabel('Search the response').fill('PAGE')
+  await expect(response.getByText(/1 of \d+ highlights?/)).toBeVisible()
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-repeater.png') })
+  await response.getByRole('button', { name: 'Hex' }).click()
+  await expect(response).toContainText('00000000  48 54 54 50')
+  await response.getByRole('button', { name: 'Render' }).click()
+  await expect(response.frameLocator('iframe').locator('body')).toContainText('page /item')
+  await response.getByRole('button', { name: 'Raw' }).click()
+  await response.getByRole('button', { name: 'Show line endings' }).click()
+  await expect(response.locator('[data-ending="\\\\r\\\\n"]').first()).toBeVisible()
+
+  const inspector = page.getByRole('complementary', { name: 'Inspector' })
+  await expect(inspector.getByRole('button', { name: 'Request cookies 2' })).toBeVisible()
+  await inspector.getByRole('button', { name: /^Request query parameters/ }).click()
+  await expect(inspector).toContainText('Decoded: a b')
+  await inspector.getByLabel('q, request query parameters').fill('new')
+  await inspector.getByLabel('q, request query parameters').press('Enter')
+  await expect(text).toHaveValue(/^GET \/item\?q=new HTTP/)
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-inspector.png') })
+
+  if (process.env.SHOT) {
+    await page.evaluate(() => (document.documentElement.dataset.theme = 'light'))
+    await page.screenshot({ path: process.env.SHOT.replace('.png', '-light.png') })
+    await page.evaluate(() => (document.documentElement.dataset.theme = 'dark'))
+  }
+
+  await page.getByRole('button', { name: 'One at a time' }).click()
+  await expect(response).toHaveCount(0)
+  await expect(request).toBeVisible()
+  await page.getByRole('group', { name: 'Message shown' }).getByRole('button', { name: 'Response' }).click()
+  await expect(response).toBeVisible()
+  await page.getByRole('button', { name: 'One above the other' }).click()
+  await page.getByRole('button', { name: 'Inspector', exact: true }).click()
+  await expect(inspector).toHaveCount(0)
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-rows.png') })
+  await page.setViewportSize({ width: 375, height: 740 })
+  await page.getByRole('button', { name: 'Inspector', exact: true }).click()
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-narrow.png') })
 })
 
 test('tokens are analysed, traffic is searched, and the Collaborator says where it would register', async ({ page }) => {

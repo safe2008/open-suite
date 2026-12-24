@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { Message } from './api'
 import { Copy } from './Copy'
 
@@ -15,7 +15,8 @@ interface Props {
   children?: ReactNode
 }
 
-export function MessageView({ title, load, empty, note, copy, children }: Props) {
+/** A message as it is loaded: its beginning, and all of it once that is asked for. */
+export function useMessage(load: Props['load']) {
   const [message, setMessage] = useState<Message | null>(null)
   const [problem, setProblem] = useState('')
   const [full, setFull] = useState(false)
@@ -34,15 +35,20 @@ export function MessageView({ title, load, empty, note, copy, children }: Props)
   }, [load, full])
 
   const loadAll = useCallback(async () => shown((await load(true, new AbortController().signal)).bytes), [load])
-  const text = message ? shown(message.bytes) : ''
+  const text = useMemo(() => (message ? shown(message.bytes) : ''), [message])
   const cut = message !== null && message.bytes.length < message.fullLength
+  return { message, problem, text, cut, showAll: () => setFull(true), toCopy: cut ? loadAll : text }
+}
+
+export function MessageView({ title, load, empty, note, copy, children }: Props) {
+  const { message, problem, text, cut, showAll, toCopy } = useMessage(load)
 
   return (
     <section className="message" aria-label={title}>
       <div className="title">
         <h2>{title}</h2>
         <span className="grow" />
-        {copy && text && <Copy text={cut ? loadAll : text} />}
+        {copy && text && <Copy text={toCopy} />}
         {children}
       </div>
       {note && <p className="note">{note}</p>}
@@ -50,8 +56,8 @@ export function MessageView({ title, load, empty, note, copy, children }: Props)
       {message && message.bytes.length === 0 && <p className="note">{empty}</p>}
       {text && <pre tabIndex={0}>{text}</pre>}
       {cut && (
-        <button type="button" onClick={() => setFull(true)}>
-          Show all {message.fullLength.toLocaleString()} bytes
+        <button type="button" onClick={showAll}>
+          Show all {message?.fullLength.toLocaleString()} bytes
         </button>
       )}
     </section>

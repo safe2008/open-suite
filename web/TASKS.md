@@ -32,6 +32,7 @@ finishes it, with its tests. The main features of every tool come first, in this
 - [x] Intruder: four attack types, simple list and number payloads, results
 - [x] Proxy: WebSocket history, intercept rules, match and replace, listeners
 - [x] Repeater: send history, tab groups
+- [x] Repeater: messages laid out, raw, in hex and rendered, searched, and taken apart in an Inspector
 - [x] Sequencer: token analysis
 - [x] Collaborator: generate addresses, poll for interactions
 - [x] Locator: search the traffic
@@ -43,7 +44,7 @@ finishes it, with its tests. The main features of every tool come first, in this
 ## Later
 
 - [ ] Proxy: hold WebSocket messages, open the built-in browser
-- [ ] Repeater: group send, WebSocket tabs, comparing responses
+- [ ] Repeater: group send, WebSocket tabs, comparing responses, notes, custom actions, a list of the sends to jump in
 - [ ] Target: site map comparison, issue definitions, scope rules made of expressions, asking whether to stop recording what is out of scope
 - [ ] Logger: pause, export and clear
 - [ ] Organizer: collections
