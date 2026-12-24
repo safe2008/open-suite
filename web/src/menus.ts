@@ -1,6 +1,6 @@
 import type { Item, Menu } from './MenuBar'
 import type { Theme } from './theme'
-import { TOOLS, type Place } from './tools'
+import { TOOLS, type Go } from './tools'
 
 const PROJECT = 'https://github.com/open-web-security/open-suite'
 const DOCS = 'https://open-web-security.github.io/open-suite/docs/'
@@ -9,14 +9,14 @@ const DOCS = 'https://open-web-security.github.io/open-suite/docs/'
 const later = (...labels: string[]): Item[] => labels.map((label) => ({ label }))
 
 /** The desktop's menus, without what only a desktop application can do. */
-export function menus(go: (to: Partial<Place>) => void, theme: Theme, setTheme: (theme: Theme) => void): Menu[] {
+export function menus(go: Go, theme: Theme, setTheme: (theme: Theme) => void): Menu[] {
   return [
     {
       label: 'Open Suite',
       groups: [
         later('Search'),
-        [{ label: 'Settings', run: () => go({ tool: 'Settings' }) }, ...later('Configuration library')],
-        [...later('Clickjacking proof of concept'), { label: 'Collaborator client', run: () => go({ tool: 'Collaborator' }) }],
+        [{ label: 'Settings', run: () => go('Settings') }, ...later('Configuration library')],
+        [...later('Clickjacking proof of concept'), { label: 'Collaborator client', run: () => go('Collaborator') }],
         later('Save state', 'Restore state'),
         later('Exit'),
       ],
@@ -33,7 +33,7 @@ export function menus(go: (to: Partial<Place>) => void, theme: Theme, setTheme: 
     {
       label: 'View',
       groups: [
-        [...TOOLS].sort().map((tool) => ({ label: tool, run: () => go({ tool }) })),
+        [...TOOLS].sort().map((tool) => ({ label: tool, run: () => go(tool) })),
         [
           { label: 'Dark theme', checked: theme === 'dark', run: () => setTheme('dark') },
           { label: 'Light theme', checked: theme === 'light', run: () => setTheme('light') },
@@ -45,7 +45,7 @@ export function menus(go: (to: Partial<Place>) => void, theme: Theme, setTheme: 
       groups: [
         [
           { label: 'Open Suite documentation', href: DOCS },
-          { label: 'Using Open Suite', run: () => go({ tool: 'Discover' }) },
+          { label: 'Using Open Suite', run: () => go('Discover') },
         ],
         [
           { label: 'Support Center', href: `${PROJECT}/issues` },

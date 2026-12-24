@@ -3,9 +3,12 @@ package opensuite.web;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import opensuite.core.Debug;
+import opensuite.core.HttpMessage;
+import opensuite.core.Issue;
 import opensuite.core.Json;
 import opensuite.core.LogEntry;
 import opensuite.core.SuiteContext;
+import opensuite.organizer.OrganizerItem;
 import opensuite.repeater.RepeaterSession;
 import opensuite.web.Changes.Topic;
 
@@ -37,7 +40,8 @@ import java.util.regex.Pattern;
  * POST /api/login                      the key for the token in the body, once per token; the rest of the API asks for it in
  *                                      the header {@link Access#KEY_HEADER}
  * GET /api/status                      the project and the proxy
- * GET /api/history?q=&amp;method=&amp;status=&amp;limit=   the newest matching rows of the proxy's history
+ * GET /api/history?tool=&amp;q=&amp;method=&amp;status=&amp;limit=   the newest matching rows of the proxy's history, or
+ *                                      of another tool's traffic; an empty tool is all of them
  * GET /api/history/{number}            one row
  * GET /api/history/{number}/request    its bytes, and /response; the first megabyte unless full=1
  * GET /api/intercept                   whether messages are held, and those that are, oldest first
@@ -53,6 +57,13 @@ import java.util.regex.Pattern;
  * POST /api/repeater/{id}/request?revision=   replace the request with the body, if it is still that revision
  * POST /api/repeater/{id}/send?mode=   send it over HTTP/1 or 2; also /cancel, /close, /title?title= and
  *                                      /target?host=&amp;port=&amp;secure=
+ * GET /api/sitemap?open=&amp;inScope=      the tree, with the nodes whose ids are listed opened
+ * GET /api/sitemap/{id}/items          the addresses at or below a node, and /issues; POST /api/sitemap/{id}/scope?in=
+ * GET /api/scope                       its rules; POST /api/scope/{include|exclude}/{add|remove|enable|disable}?rule=
+ * GET /api/issue?key=                  an advisory; /api/issue/request and /response for its evidence
+ * GET /api/organizer                   what was set aside, and /{id}/request and /response
+ * POST /api/organizer?from=            set an item of the history aside; /{id}/{status|notes} has the new one in the body,
+ *                                      /{id}/remove, and /{id}/repeat opens a Repeater tab and gives its id
  * GET /api/eventlog                    what Open Suite has reported, newest first
  * GET /api/issues                      every issue, most serious first
  * GET /api/memory                      the memory in use
@@ -68,6 +79,9 @@ public final class WebServer implements AutoCloseable {
     private static final Pattern ENTRY = Pattern.compile("/api/history/(\\d{1,9})(?:/(request|response))?");
     private static final Pattern HELD = Pattern.compile("/api/intercept/(\\d{1,18})");
     private static final Pattern RELEASE = Pattern.compile("/api/intercept/(\\d{1,18}|all)/(forward|drop)");
+    private static final Pattern NODE = Pattern.compile("/api/sitemap/(\\d{1,18})/(items|issues|scope)");
+    private static final Pattern KEPT = Pattern.compile("/api/organizer/(\\d{1,18})/([a-z]+)");
+    private static final Pattern RULE = Pattern.compile("/api/scope/(include|exclude)/([a-z]+)");
     private static final Map<String, String> TYPES = Map.of(
             "html", "text/html; charset=utf-8", "js", "text/javascript; charset=utf-8",
             "css", "text/css; charset=utf-8", "svg", "image/svg+xml");
@@ -84,7 +98,10 @@ public final class WebServer implements AutoCloseable {
     private final HistoryApi history;
     private final RepeaterApi repeater;
     private final SuiteApi suite;
+    private final TargetApi target;
+    private final OrganizerApi organizer;
     private final Changes changes = new Changes();
+    private final SuiteContext.ScopeListener scopeChanged = () -> { changes.changed(Topic.SCOPE); changes.changed(Topic.SITEMAP); };
     private final SuiteContext.AlertListener eventLogged = a -> changes.changed(Topic.EVENTLOG);
     private final Semaphore streams = new Semaphore(MOST_STREAMS);
     private final HttpServer server;
@@ -105,6 +122,11 @@ public final class WebServer implements AutoCloseable {
         this.server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 0);
         this.access = new Access(server.getAddress().getPort());
         this.suite = new SuiteApi(session.context());
+        this.target = new TargetApi(session.context(), session.siteMap());
+        session.siteMap().onChange(() -> changes.changed(Topic.SITEMAP));
+        session.context().addScopeListener(scopeChanged);
+        this.organizer = new OrganizerApi(session.context().organizer());
+        session.context().organizer().addListener(() -> changes.changed(Topic.ORGANIZER));
         session.context().store().addListener(changes);
         session.context().addIssueListener(changes);
         session.context().addAlertListener(eventLogged);
@@ -124,6 +146,7 @@ public final class WebServer implements AutoCloseable {
         session.context().store().removeListener(changes);
         session.context().removeIssueListener(changes);
         session.context().removeAlertListener(eventLogged);
+        session.context().removeScopeListener(scopeChanged);
         server.stop(0);
         threads.shutdownNow();
     }
@@ -172,6 +195,13 @@ public final class WebServer implements AutoCloseable {
         Map<String, String> query = query(ex);
         Interceptor interceptor = session.interceptor();
         Matcher release = RELEASE.matcher(path), tab = TAB.matcher(path);
+        Matcher node = NODE.matcher(path), rule = RULE.matcher(path);
+        if (node.matches() && node.group(2).equals("scope")) {
+            changeTarget(ex, target.setInScope(Long.parseLong(node.group(1)), flag(query, "in")));
+            return;
+        }
+        if (path.startsWith("/api/organizer")) { organize(ex, path, query); return; }
+        if (rule.matches()) { changeTarget(ex, target.changeScope(rule.group(1), rule.group(2), query)); return; }
         if (path.equals("/api/repeater")) { newTab(ex, query.get("from")); return; }
         if (tab.matches()) { tab(ex, Long.parseLong(tab.group(1)), tab.group(2), query); return; }
         if (path.equals("/api/intercept")) {
@@ -196,6 +226,40 @@ public final class WebServer implements AutoCloseable {
             return;
         }
         send(ex, 200, JSON, bytes(interceptor.json()));
+    }
+
+    private void organize(HttpExchange ex, String path, Map<String, String> query) throws IOException {
+        Matcher kept = KEPT.matcher(path);
+        if (path.equals("/api/organizer")) {
+            Optional<LogEntry> found = history.find(number(query.getOrDefault("from", ""), "from"));
+            if (found.isEmpty()) { error(ex, 404, "This item is no longer in the history."); return; }
+            organizer.add(found.get());
+        } else if (!kept.matches()) {
+            error(ex, 404, "There is nothing at this address.");
+            return;
+        } else if (kept.group(2).equals("repeat")) {
+            Optional<OrganizerItem> found = organizer.find(Long.parseLong(kept.group(1))).filter(i -> i.service != null && i.request != null);
+            if (found.isEmpty()) error(ex, 409, "This item was removed, or has no request.");
+            else send(ex, 200, JSON, bytes("{\"id\":" + session.repeater().add(found.get().service, found.get().request.raw()) + "}"));
+            return;
+        } else if (!organizer.change(Long.parseLong(kept.group(1)), kept.group(2), new String(edited(ex), StandardCharsets.UTF_8))) {
+            error(ex, 409, "This item was removed.");
+            return;
+        }
+        send(ex, 200, JSON, bytes("{}"));
+    }
+
+    private void changeTarget(HttpExchange ex, boolean done) throws IOException {
+        if (done) send(ex, 200, JSON, bytes(target.scope()));
+        else error(ex, 409, "This is no longer there.");
+    }
+
+    private void issue(HttpExchange ex, String side) throws IOException {
+        Optional<Issue> found = suite.find(query(ex).getOrDefault("key", ""));
+        if (found.isEmpty()) { error(ex, 404, "This issue is no longer there."); return; }
+        if (side.isEmpty()) { send(ex, 200, JSON, bytes(SuiteApi.advisory(found.get()))); return; }
+        HttpMessage message = side.equals("/request") ? found.get().request() : found.get().response();
+        captured(ex, message == null ? new byte[0] : message.raw(), "issue-" + side.substring(1));
     }
 
     private void newTab(HttpExchange ex, String from) throws IOException {
@@ -256,6 +320,22 @@ public final class WebServer implements AutoCloseable {
             }
             return;
         }
+        Matcher kept = KEPT.matcher(path);
+        if (kept.matches()) {
+            Optional<OrganizerItem> found = organizer.find(Long.parseLong(kept.group(1)));
+            if (found.isEmpty()) { error(ex, 404, "This item was removed."); return; }
+            HttpMessage message = kept.group(2).equals("request") ? found.get().request : kept.group(2).equals("response") ? found.get().response : null;
+            captured(ex, message == null ? new byte[0] : message.raw(), "organizer-" + kept.group(2));
+            return;
+        }
+        Matcher node = NODE.matcher(path);
+        if (node.matches() && !node.group(2).equals("scope")) {
+            long id = Long.parseLong(node.group(1));
+            Optional<String> found = node.group(2).equals("items") ? target.items(id) : target.issuesOf(id).map(suite::issues);
+            if (found.isEmpty()) error(ex, 404, "This is no longer in the site map.");
+            else send(ex, 200, JSON, bytes(found.get()));
+            return;
+        }
         Matcher entry = ENTRY.matcher(path);
         if (entry.matches()) { entry(ex, Integer.parseInt(entry.group(1)), entry.group(2)); return; }
         switch (path) {
@@ -263,8 +343,15 @@ public final class WebServer implements AutoCloseable {
             case "/api/history" -> send(ex, 200, JSON, bytes(history.list(HistoryApi.Filter.from(query(ex)))));
             case "/api/intercept" -> send(ex, 200, JSON, bytes(session.interceptor().json()));
             case "/api/repeater" -> send(ex, 200, JSON, bytes(repeater.json()));
+            case "/api/sitemap" -> {
+                Map<String, String> query = query(ex);
+                send(ex, 200, JSON, bytes(target.tree(query.getOrDefault("open", ""), flag(query, "inScope"))));
+            }
+            case "/api/organizer" -> send(ex, 200, JSON, bytes(organizer.list()));
+            case "/api/scope" -> send(ex, 200, JSON, bytes(target.scope()));
+            case "/api/issue", "/api/issue/request", "/api/issue/response" -> issue(ex, path.substring("/api/issue".length()));
             case "/api/eventlog" -> send(ex, 200, JSON, bytes(suite.eventLog()));
-            case "/api/issues" -> send(ex, 200, JSON, bytes(suite.issues()));
+            case "/api/issues" -> send(ex, 200, JSON, bytes(suite.issues(i -> true)));
             case "/api/memory" -> send(ex, 200, JSON, bytes(SuiteApi.memory()));
             case "/api/events" -> events(ex);
             default -> error(ex, 404, "There is nothing at this address.");

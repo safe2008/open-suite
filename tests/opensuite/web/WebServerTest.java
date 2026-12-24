@@ -104,6 +104,8 @@ public final class WebServerTest {
         intercept();
         repeater();
         projectOptions();
+        target();
+        organizer();
         frame();
         options();
     }
@@ -387,6 +389,118 @@ public final class WebServerTest {
                 Expect.isFalse(JsonValue.parse(ask(server.port(), "GET", "/api/intercept", key).body()).get("requests").asBoolean(), "of both");
                 for (String name : new String[]{"http10", "dontLog", "interceptRequests"})
                     session.context().settings().remove("proxy.opt." + name);
+            });
+        });
+    }
+
+    /** The tree once it has this many lines; the map is filled on a thread of its own. */
+    private static List<JsonValue> tree(WebServer server, String key, String query, int lines) throws Exception {
+        List<JsonValue> rows = List.of();
+        for (int i = 0; i < 200; i++) {
+            rows = JsonValue.parse(ask(server.port(), "GET", "/api/sitemap" + query, key).body()).get("rows").asArray();
+            if (rows.size() == lines) return rows;
+            Thread.sleep(25);
+        }
+        throw new AssertionError(lines + " lines were expected, and there are " + rows.size());
+    }
+
+    private void target() {
+        Harness.test("the site map lists what was requested and linked to, and puts it in scope", () -> {
+            Path home = folder();
+            File project = home.resolve("work.osuite").toFile();
+            serving(project, home, (session, server) -> {
+                String key = key(server);
+                add(session, "/shop/cart?id=1", 200, "<a href='/shop/pay'>pay</a><a href='http://other.test/x'>x</a>");
+                session.context().siteMapChanged(session.context().store().get(0));
+                List<JsonValue> hosts = tree(server, key, "", 2);
+                Expect.isTrue(hosts.get(0).get("requested").asBoolean() && !hosts.get(1).get("requested").asBoolean(), "a site only linked to is told apart");
+                int shop = hosts.get(0).get("id").asInt();
+                int folder = tree(server, key, "?open=" + shop, 3).get(1).get("id").asInt();
+                List<JsonValue> open = tree(server, key, "?open=" + shop + "," + folder, 5);
+                Expect.equal(open.get(2).get("label").asString() + open.get(3).get("label").asString(), "cartpay", "what is in the folder");
+                JsonValue items = JsonValue.parse(ask(server.port(), "GET", "/api/sitemap/" + folder + "/items", key).body());
+                Expect.equal(items.get("total").asInt(), 2, "both addresses");
+
+                HttpService service = new HttpService("shop.test", 80, false);
+                for (String path : new String[]{"/shop/cart", "/shopping", "/"})
+                    session.context().addIssue(Issue.builder("At " + path).severity(Issue.Severity.LOW).service(service).path(path).build());
+                JsonValue issues = JsonValue.parse(ask(server.port(), "GET", "/api/sitemap/" + folder + "/issues", key).body());
+                Expect.equal(issues.get("total").asInt(), 1, "a folder's issues are not those of one whose name begins the same");
+                String issue = java.net.URLEncoder.encode(issues.get("issues").at(0).get("key").asString(), StandardCharsets.UTF_8);
+                Expect.equal(JsonValue.parse(ask(server.port(), "GET", "/api/issue?key=" + issue, key).body()).get("title").asString(), "At /shop/cart", "its advisory");
+                Expect.equal(ask(server.port(), "GET", "/api/issue?key=none", key).status(), 404, "one that is not there");
+
+                Expect.equal(post(server, key, "/api/sitemap/" + folder + "/scope?in=1", "").status(), 200, "into scope");
+                Expect.isTrue(session.context().scope().isInScope(service, "/shop/x") && !session.context().scope().isInScope(service, "/else"), "the folder only");
+                Expect.equal(tree(server, key, "?inScope=1", 1).get(0).get("label").asString(), "http://shop.test", "the other site is left out");
+                Expect.equal(ask(server.port(), "GET", "/api/sitemap?open=x", key).status(), 400, "an id that is no number");
+                Expect.equal(post(server, key, "/api/sitemap/999/scope?in=1", "").status(), 409, "a node that is not there");
+            });
+            serving(project, home, (session, server) -> {
+                String key = key(server);
+                tree(server, key, "", 2);   // there after reopening, links included
+                JsonValue scope = JsonValue.parse(ask(server.port(), "GET", "/api/scope", key).body());
+                Expect.equal(scope.get("include").asArray().size(), 1, "and so is the scope");
+            });
+        });
+
+        Harness.test("scope rules are added, switched off and removed", () -> serving(null, folder(), (session, server) -> {
+            String key = key(server);
+            var scope = session.context().scope();
+            HttpService sub = new HttpService("api.shop.test", 443, true);
+            Expect.equal(post(server, key, "/api/scope/include/add?rule=Shop.test&subdomains=1", "").status(), 200, "added");
+            Expect.isTrue(scope.isInScope(sub, "/"), "with its subdomains");
+            post(server, key, "/api/scope/exclude/add?rule=https%3A%2F%2Fapi.shop.test%2Flogout", "");
+            Expect.isFalse(scope.isInScope(sub, "/logout"), "but not what is excluded");
+            JsonValue rules = JsonValue.parse(ask(server.port(), "GET", "/api/scope", key).body());
+            String rule = java.net.URLEncoder.encode(rules.get("include").at(0).get("text").asString(), StandardCharsets.UTF_8);
+            post(server, key, "/api/scope/include/disable?rule=" + rule, "");
+            Expect.isFalse(scope.isInScope(sub, "/"), "switched off");
+            Expect.equal(post(server, key, "/api/scope/include/remove?rule=" + rule, "").status(), 200, "removed");
+            Expect.equal(post(server, key, "/api/scope/include/remove?rule=" + rule, "").status(), 409, "once");
+            Expect.equal(post(server, key, "/api/scope/include/add?rule=%20", "").status(), 400, "no address");
+        }));
+    }
+
+    private void organizer() {
+        Harness.test("the Logger has every tool's traffic, and the proxy's history its own", () -> serving(null, folder(), (session, server) -> {
+            String key = key(server);
+            add(session, "/browsed", 200, "a");
+            session.context().store().add(new LogEntry("repeater", new HttpService("shop.test", 80, false),
+                    new HttpMessage("GET /resent HTTP/1.1\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1))));
+            Expect.equal(JsonValue.parse(ask(server.port(), "GET", "/api/history", key).body()).get("total").asInt(), 1, "the proxy's");
+            Expect.equal(JsonValue.parse(ask(server.port(), "GET", "/api/history?tool=", key).body()).get("total").asInt(), 2, "all");
+            JsonValue repeated = JsonValue.parse(ask(server.port(), "GET", "/api/history?tool=repeater", key).body());
+            Expect.equal(repeated.get("entries").at(0).get("tool").asString() + repeated.get("total").asInt(), "repeater1", "one tool's");
+        }));
+
+        Harness.test("an item set aside keeps its status and notes in the project, and outlives the history", () -> {
+            Path home = folder();
+            File project = home.resolve("work.osuite").toFile();
+            serving(project, home, (session, server) -> {
+                String key = key(server);
+                add(session, "/odd?x=1", 500, "trace");
+                LogEntry entry = session.context().store().get(0);
+                Expect.equal(post(server, key, "/api/organizer?from=" + entry.number(), "").status(), 200, "set aside");
+                session.context().store().remove(entry);
+                JsonValue item = JsonValue.parse(ask(server.port(), "GET", "/api/organizer", key).body()).get("items").at(0);
+                Expect.equal(item.get("path").asString() + " " + item.get("code").asInt() + " " + item.get("tool").asString(), "/odd?x=1 500 Proxy", "what it is");
+                String at = "/api/organizer/" + item.get("id").asInt();
+                Expect.equal(post(server, key, at + "/notes", "look \"here\"").status(), 200, "notes");
+                Expect.equal(post(server, key, at + "/status", "In progress").status(), 200, "status");
+                Expect.equal(post(server, key, at + "/status", "Lost").status(), 400, "a status there is not");
+                Expect.isTrue(ask(server.port(), "GET", at + "/response", key).body().endsWith("trace"), "its response");
+                int tab = JsonValue.parse(post(server, key, at + "/repeat", "").body()).get("id").asInt();
+                Expect.isTrue(ask(server.port(), "GET", "/api/repeater/" + tab + "/request", key).body().startsWith("GET /odd?x=1 "), "in Repeater");
+                Expect.equal(post(server, key, "/api/organizer?from=999999", "").status(), 404, "an item that is not there");
+            });
+            serving(project, home, (session, server) -> {
+                String key = key(server);
+                JsonValue item = JsonValue.parse(ask(server.port(), "GET", "/api/organizer", key).body()).get("items").at(0);
+                Expect.equal(item.get("status").asString() + ": " + item.get("notes").asString(), "In progress: look \"here\"", "there after reopening");
+                String at = "/api/organizer/" + item.get("id").asInt() + "/remove";
+                Expect.equal(post(server, key, at, "").status(), 200, "removed");
+                Expect.equal(post(server, key, at, "").status(), 409, "once");
             });
         });
     }

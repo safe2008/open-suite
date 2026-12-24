@@ -19,7 +19,7 @@ import java.util.Set;
 final class Changes implements MessageStore.Listener, SuiteContext.IssueListener {
 
     enum Topic {
-        HISTORY, INTERCEPT, REPEATER, EVENTLOG, ISSUES;
+        HISTORY, INTERCEPT, REPEATER, EVENTLOG, ISSUES, SITEMAP, SCOPE, ORGANIZER;
 
         /** What the pages know it as. */
         String event() { return name().toLowerCase(Locale.ROOT); }

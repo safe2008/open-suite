@@ -9,6 +9,7 @@ export interface Status {
 
 export interface Entry {
   number: number
+  tool: string
   time: number
   method: string
   host: string
@@ -30,6 +31,8 @@ export interface History {
 }
 
 export interface Filter {
+  /** Whose traffic; '' for all of it. */
+  tool: string
   q: string
   method: string
   /** The first digit of the status, or '' for any. */
@@ -227,6 +230,136 @@ export async function getIssues(signal?: AbortSignal): Promise<Issues> {
   return (await get('/api/issues', signal)).json()
 }
 
+export interface Advisory {
+  title: string
+  severity: string
+  confidence: string
+  host: string
+  param: string
+  evidence: string
+  detail: string
+  background: string
+  remediation: string
+  locations: string[]
+  references: string[]
+  classifications: string[]
+  hasRequest: boolean
+}
+
+export async function getAdvisory(key: string, signal?: AbortSignal): Promise<Advisory> {
+  return (await get(`/api/issue?${new URLSearchParams({ key })}`, signal)).json()
+}
+
+export async function getIssueMessage(key: string, side: Side, full: boolean, signal?: AbortSignal): Promise<Message> {
+  return message(await get(`/api/issue/${side}?${new URLSearchParams({ key, full: full ? '1' : '0' })}`, signal))
+}
+
+export interface SiteNode {
+  id: number
+  depth: number
+  label: string
+  host: boolean
+  inScope: boolean
+  /** False when it was only seen as a link. */
+  requested: boolean
+  hasChildren: boolean
+  open: boolean
+}
+
+export interface SiteTree {
+  /** Whether there was more than is listed. */
+  cut: boolean
+  rows: SiteNode[]
+}
+
+export interface SiteItems {
+  total: number
+  items: { requested: boolean; entry: Entry }[]
+}
+
+export interface ScopeRule {
+  text: string
+  enabled: boolean
+  /** Whether it is an address, and not made of expressions. */
+  prefix: boolean
+  subdomains: boolean
+}
+
+export type ScopeList = 'include' | 'exclude'
+export type Scope = Record<ScopeList, ScopeRule[]>
+
+export async function getSiteTree(open: ReadonlySet<number>, inScope: boolean, signal?: AbortSignal): Promise<SiteTree> {
+  return (await get(`/api/sitemap?${new URLSearchParams({ open: [...open].join(), inScope: inScope ? '1' : '0' })}`, signal)).json()
+}
+
+export async function getSiteItems(id: number, signal?: AbortSignal): Promise<SiteItems> {
+  return (await get(`/api/sitemap/${id}/items`, signal)).json()
+}
+
+export async function getSiteIssues(id: number, signal?: AbortSignal): Promise<Issues> {
+  return (await get(`/api/sitemap/${id}/issues`, signal)).json()
+}
+
+export async function setInScope(id: number, inScope: boolean): Promise<void> {
+  await ask(`/api/sitemap/${id}/scope?in=${inScope ? '1' : '0'}`, { method: 'POST' })
+}
+
+export async function getScope(signal?: AbortSignal): Promise<Scope> {
+  return (await get('/api/scope', signal)).json()
+}
+
+export async function changeScope(
+  list: ScopeList,
+  what: 'add' | 'remove' | 'enable' | 'disable',
+  rule: string,
+  subdomains = false,
+): Promise<void> {
+  await ask(`/api/scope/${list}/${what}?${new URLSearchParams({ rule, subdomains: subdomains ? '1' : '0' })}`, { method: 'POST' })
+}
+
 export async function getMemory(signal?: AbortSignal): Promise<Memory> {
   return (await get('/api/memory', signal)).json()
+}
+
+export const ITEM_STATUSES = ['New', 'In progress', 'Postponed', 'Done', 'Ignored'] as const
+
+export interface OrganizerItem {
+  id: number
+  time: number
+  status: string
+  collection: string
+  tool: string
+  method: string
+  host: string
+  path: string
+  /** 0 when there is no response. */
+  code: number
+  length: number
+  notes: string
+}
+
+export interface Organizer {
+  items: OrganizerItem[]
+}
+
+export async function getOrganizer(signal?: AbortSignal): Promise<Organizer> {
+  return (await get('/api/organizer', signal)).json()
+}
+
+export async function getOrganizerMessage(id: number, side: Side, full: boolean, signal?: AbortSignal): Promise<Message> {
+  return message(await get(`/api/organizer/${id}/${side}${full ? '?full=1' : ''}`, signal))
+}
+
+export async function organize(from: number): Promise<void> {
+  await ask(`/api/organizer?from=${from}`, { method: 'POST' })
+}
+
+export async function changeOrganizerItem(id: number, what: 'status' | 'notes' | 'remove', to = ''): Promise<void> {
+  await ask(`/api/organizer/${id}/${what}`, { method: 'POST', body: to })
+}
+
+/** Gives the id of the new Repeater tab. */
+export async function repeatOrganizerItem(id: number): Promise<number> {
+  const response = await ask(`/api/organizer/${id}/repeat`, { method: 'POST' })
+  return ((await response.json()) as { id: number }).id
 }

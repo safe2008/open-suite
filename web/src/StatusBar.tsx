@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { getEventLog, getIssues, getMemory, type EventLog, type Issues, type Memory, type Status } from './api'
 import { Cross } from './icons'
+import { IssueList } from './IssueList'
 import { useLiveData, type Live } from './live'
 import type { Connection } from './events'
 
@@ -34,7 +35,7 @@ export function StatusBar({ live, status }: { live: Live; status: Status | null 
               <Cross />
             </button>
           </div>
-          <div className="list">{open === 'Event log' ? <EventTable log={log} /> : <IssueTable issues={issues} />}</div>
+          <div className="fill">{open === 'Event log' ? <EventTable log={log} /> : <IssueList issues={issues} />}</div>
         </section>
       )}
       <footer>
@@ -63,6 +64,7 @@ export function StatusBar({ live, status }: { live: Live; status: Status | null 
 function EventTable({ log: { total, events } }: { log: EventLog }) {
   if (total === 0) return <p className="empty">Nothing was reported.</p>
   return (
+    <div className="list">
     <table className="history events">
       <thead>
         <tr>
@@ -84,36 +86,7 @@ function EventTable({ log: { total, events } }: { log: EventLog }) {
         ))}
       </tbody>
     </table>
-  )
-}
-
-function IssueTable({ issues: { total, issues } }: { issues: Issues }) {
-  if (total === 0) return <p className="empty">No issues were found.</p>
-  return (
-    <table className="history">
-      <thead>
-        <tr>
-          <th>Issue type</th>
-          <th className="host">Host</th>
-          <th>Path</th>
-          <th className="mime">Severity</th>
-          <th className="mime">Confidence</th>
-          <th className="time">Time</th>
-        </tr>
-      </thead>
-      <tbody>
-        {issues.map((i) => (
-          <tr key={i.key}>
-            <td title={i.title}>{i.title}</td>
-            <td>{i.host}</td>
-            <td title={i.path}>{i.path}</td>
-            <td className={`severity ${i.severity.toLowerCase().replace(' ', '-')}`}>{i.severity}</td>
-            <td>{i.confidence}</td>
-            <td>{new Date(i.time).toLocaleTimeString()}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    </div>
   )
 }
 

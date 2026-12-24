@@ -1,24 +1,27 @@
 import { useCallback, useState } from 'react'
-import { getEntry, getHistory, getMessage, type Entry, type Filter, type History, type Status } from './api'
+import { getEntry, getHistory, type Entry, type Filter, type History, type Status } from './api'
+import { Exchange } from './Exchange'
 import { HistoryTable } from './HistoryTable'
 import { useLiveData, type Live } from './live'
-import { MessageView } from './MessageView'
 
 const PAGE = 200
 const MOST = 2000
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
-const NO_FILTER: Filter = { q: '', method: '', status: '' }
+/** What traffic is recorded under. */
+const RECORDED = ['proxy', 'repeater', 'intruder', 'scanner', 'crawl', 'sequencer', 'discovery', 'session']
 const EMPTY: History = { total: 0, matched: 0, entries: [] }
 
 interface Props {
   live: Live
   status: Status | null
+  /** Every tool's traffic, as the Logger has it, and not the proxy's alone. */
+  everything?: boolean
   /** Open a Repeater tab on an item. */
   onRepeat: (number: number) => void
 }
 
-export function HistoryPage({ live, status, onRepeat }: Props) {
-  const [filter, setFilter] = useState(NO_FILTER)
+export function HistoryPage({ live, status, everything = false, onRepeat }: Props) {
+  const [filter, setFilter] = useState<Filter>({ tool: everything ? '' : 'proxy', q: '', method: '', status: '' })
   const [limit, setLimit] = useState(PAGE)
   const [selected, setSelected] = useState<number | null>(null)
   const load = useCallback((signal: AbortSignal) => getHistory(filter, limit, signal), [filter, limit])
@@ -43,6 +46,14 @@ export function HistoryPage({ live, status, onRepeat }: Props) {
           value={filter.q}
           onChange={(e) => narrow({ q: e.target.value })}
         />
+        {everything && (
+          <select aria-label="Tool" value={filter.tool} onChange={(e) => narrow({ tool: e.target.value })}>
+            <option value="">Any tool</option>
+            {RECORDED.map((t) => (
+              <option key={t}>{t}</option>
+            ))}
+          </select>
+        )}
         <select aria-label="Method" value={filter.method} onChange={(e) => narrow({ method: e.target.value })}>
           <option value="">Any method</option>
           {METHODS.map((m) => (
@@ -66,8 +77,8 @@ export function HistoryPage({ live, status, onRepeat }: Props) {
 
       <main className={entry ? 'split' : ''}>
         <div className="list">
-          <HistoryTable entries={history.entries} selected={selected} onSelect={setSelected} />
-          {history.total === 0 && live.connection === 'live' && <Start status={status} />}
+          <HistoryTable entries={history.entries} tools={everything} selected={selected} onSelect={setSelected} />
+          {history.total === 0 && live.connection === 'live' && (everything ? <p className="empty">Nothing was sent yet.</p> : <Start status={status} />)}
           {history.total > 0 && history.matched === 0 && <p className="empty">Nothing matches this filter.</p>}
           {history.matched > history.entries.length && limit < MOST && (
             <button type="button" className="more" onClick={() => setLimit((n) => Math.min(MOST, n + PAGE))}>
@@ -81,23 +92,6 @@ export function HistoryPage({ live, status, onRepeat }: Props) {
         {entry && <Exchange key={entry.number} entry={entry} onRepeat={onRepeat} />}
       </main>
     </>
-  )
-}
-
-function Exchange({ entry, onRepeat }: { entry: Entry; onRepeat: (number: number) => void }) {
-  const { number, status, length } = entry
-  const request = useCallback((full: boolean, signal: AbortSignal) => getMessage(number, 'request', full, signal), [number])
-  // The status and length are here because a response arrives after its row does.
-  const response = useCallback((full: boolean, signal: AbortSignal) => getMessage(number, 'response', full, signal), [number, status, length])
-  return (
-    <div className="messages">
-      <MessageView title="Request" load={request} empty="No request was recorded.">
-        <button type="button" onClick={() => onRepeat(number)}>
-          Send to Repeater
-        </button>
-      </MessageView>
-      <MessageView title="Response" load={response} empty={entry.error || 'No response yet.'} note={entry.note} />
-    </div>
   )
 }
 

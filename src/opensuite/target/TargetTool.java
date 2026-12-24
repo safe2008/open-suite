@@ -160,12 +160,6 @@ public class TargetTool implements ToolModule {
         refreshIssues();
     }
 
-    /**
-     * The live passive crawl: add the same-site links in an HTML response to
-     * the site map as items that have not been requested. Nothing is sent.
-     * {@code report} is false when replaying a restored history, which should
-     * rebuild the map without logging every link a second time.
-     */
     /** True when everything at or under a node was seen and not requested. */
     private boolean onlySeen(SiteMap.Node n) {
         List<LogEntry> all = n.entries();
@@ -174,52 +168,8 @@ public class TargetTool implements ToolModule {
         return true;
     }
 
-    /** List a link to another site in the map, under that site, as an item that was seen and never requested. */
-    private void linkElsewhere(String link) {
-        opensuite.core.HttpService other = opensuite.core.HttpService.parse(link);
-        if (other == null) return;
-        String path = LinkFinder.pathOn(other.url(), link);
-        if (path == null) path = "/";
-        int hash = path.indexOf('#');
-        if (hash >= 0) path = path.substring(0, hash);
-        if (path.isEmpty()) path = "/";
-        String hostHeader = other.host() + (other.defaultPort() ? "" : ":" + other.port());
-        siteMap.addLinked(new LogEntry("link", other, new opensuite.core.HttpMessage(
-                ("GET " + path + " HTTP/1.1\r\nHost: " + hostHeader + "\r\n\r\n")
-                        .getBytes(java.nio.charset.StandardCharsets.ISO_8859_1))));
-    }
-
-    private void passiveCrawl(LogEntry e, boolean report) {
-        if (!PassiveCrawl.enabled() || e.service() == null) return;
-        try {
-            opensuite.core.HttpMessage resp = e.response();
-            if (resp == null) return;
-            report &= !secondary;
-            if (report) PassiveCrawl.responseProcessed(e);
-            String mime = e.mimeType();
-            if (mime == null || !mime.toLowerCase(java.util.Locale.ROOT).contains("html")) return;
-            byte[] body = resp.body();
-            if (body == null || body.length == 0 || body.length > LinkFinder.MAX_CHARS) return;
-            String html = new String(body, java.nio.charset.StandardCharsets.ISO_8859_1);
-            String origin = e.service().url();
-            String hostHeader = e.service().host() + (e.service().defaultPort() ? "" : ":" + e.service().port());
-            for (String link : LinkFinder.links(e.url(), html)) {
-                String path = LinkFinder.pathOn(origin, link);
-                if (path == null) {
-                    // A link to another site. It is not followed, but it is listed under its own host, as
-                    // seen and not requested: what an application points at or depends on is part of the map.
-                    linkElsewhere(link);
-                    continue;
-                }
-                LogEntry item = new LogEntry("link", e.service(), new opensuite.core.HttpMessage(
-                        ("GET " + path + " HTTP/1.1\r\nHost: " + hostHeader + "\r\n\r\n")
-                                .getBytes(java.nio.charset.StandardCharsets.ISO_8859_1)));
-                if (siteMap.addLinked(item) && report) PassiveCrawl.linkAdded(link, e.url(), e.service().host(), path);
-            }
-        } catch (RuntimeException ignored) {
-            // A response that will not parse adds no links; the exchange itself is already in the map.
-        }
-    }
+    /** Add the links in a response to the map; {@code report} is false when a restored history is replayed. */
+    private void passiveCrawl(LogEntry e, boolean report) { LinkedItems.addFrom(e, siteMap, report && !secondary); }
 
     private void buildTree(SiteMap.Node sm, DefaultMutableTreeNode tn) {
         // Crawl paths view drops the folder hierarchy: under each host every

@@ -10,17 +10,18 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
-/** The proxy's history as the Web App lists it: newest first, filtered here so a large project never crosses the wire whole. */
+/** Recorded traffic as the Web App lists it, for the proxy's history and the Logger: newest first, filtered here so a large project never crosses the wire whole. */
 final class HistoryApi {
 
     static final int DEFAULT_LIMIT = 200, MOST_ROWS = 2000;
     private static final String PROXY = "proxy";
 
-    /** What the list is narrowed to. An empty text matches everything; a status class of 0 is any status. */
-    record Filter(String text, String method, int statusClass, int limit) {
+    /** What the list is narrowed to. An empty tool or text matches everything; a status class of 0 is any status. */
+    record Filter(String tool, String text, String method, int statusClass, int limit) {
 
         static Filter from(Map<String, String> query) {
             return new Filter(
+                    query.getOrDefault("tool", PROXY),
                     query.getOrDefault("q", "").toLowerCase(Locale.ROOT),
                     query.getOrDefault("method", ""),
                     number(query, "status", 0, 0, 5),
@@ -54,7 +55,7 @@ final class HistoryApi {
         int total = 0, matched = 0;
         for (int i = all.size() - 1; i >= 0; i--) {
             LogEntry e = all.get(i);
-            if (!PROXY.equals(e.tool())) continue;
+            if (!filter.tool().isEmpty() && !filter.tool().equals(e.tool())) continue;
             total++;
             if (!filter.matches(e)) continue;
             if (matched++ < filter.limit()) {
@@ -77,6 +78,7 @@ final class HistoryApi {
 
     static String row(LogEntry e) {
         return "{\"number\":" + e.number()
+                + ",\"tool\":" + Json.quote(e.tool())
                 + ",\"time\":" + (e.time() == null ? 0 : e.time().getTime())
                 + ",\"method\":" + Json.quote(e.method())
                 + ",\"host\":" + Json.quote(e.service().url())

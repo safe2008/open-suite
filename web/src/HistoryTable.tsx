@@ -6,11 +6,13 @@ const times = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-d
 
 interface Props {
   entries: Entry[]
+  /** Whether to say which tool sent each. */
+  tools?: boolean
   selected: number | null
   onSelect: (number: number) => void
 }
 
-export function HistoryTable({ entries, selected, onSelect }: Props) {
+export function HistoryTable({ entries, tools = false, selected, onSelect }: Props) {
   const row = useRef<HTMLTableRowElement>(null)
 
   // Only when the choice changes, so arriving traffic does not pull the list about.
@@ -26,10 +28,11 @@ export function HistoryTable({ entries, selected, onSelect }: Props) {
   }
 
   return (
-    <table className="history" tabIndex={0} onKeyDown={onKeyDown} aria-label="Proxy history, use the arrow keys to move">
+    <table className="history" tabIndex={0} onKeyDown={onKeyDown} aria-label="Requests, use the arrow keys to move">
       <thead>
         <tr>
           <th className="number">#</th>
+          {tools && <th className="mime">Tool</th>}
           <th className="method">Method</th>
           <th className="host">Host</th>
           <th className="path">Path</th>
@@ -48,6 +51,7 @@ export function HistoryTable({ entries, selected, onSelect }: Props) {
             onClick={() => onSelect(e.number)}
           >
             <td className="number">{e.number}</td>
+            {tools && <td>{e.tool}</td>}
             <td className="method">{e.method}</td>
             <td className="host" title={e.host}>
               {e.host}

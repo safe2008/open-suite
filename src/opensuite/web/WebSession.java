@@ -8,6 +8,7 @@ import opensuite.proxy.ProxyListener;
 import opensuite.proxy.ProxyOption;
 import opensuite.proxy.ProxyServer;
 import opensuite.repeater.RepeaterSession;
+import opensuite.target.LiveSiteMap;
 import opensuite.ui.StateIO;
 
 import java.io.File;
@@ -29,6 +30,8 @@ public final class WebSession implements AutoCloseable {
     private final ProxyServer proxy;
     private final Interceptor interceptor;
     private final RepeaterSession repeater;
+    /** Here before the project is opened, which hands it the saved history. */
+    private final LiveSiteMap siteMap = new LiveSiteMap(ctx);
     private final ScheduledExecutorService autosave = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().daemon().name("web-autosave").factory());
     private boolean closed;
@@ -47,6 +50,7 @@ public final class WebSession implements AutoCloseable {
             openProject(home, project);
             proxy = new ProxyServer(ctx, home.resolve("ca"));
             applySettings();
+            ctx.addScopeListener(this::applySettings);
             interceptor = new Interceptor(proxy, ctx.settings());
             repeater = new RepeaterSession(ctx);
             proxy.listeners().get(0).port = proxyPort;
@@ -87,6 +91,8 @@ public final class WebSession implements AutoCloseable {
 
     public RepeaterSession repeater() { return repeater; }
 
+    LiveSiteMap siteMap() { return siteMap; }
+
     /** The port the proxy is listening on, or -1 when it could not start. */
     public int proxyPort() {
         for (ProxyListener l : proxy.listeners()) if (l.running) return l.port;
@@ -109,6 +115,7 @@ public final class WebSession implements AutoCloseable {
 
     private void release() {
         autosave.shutdownNow();
+        siteMap.close();
         try { StateIO.closeProject(ctx); }
         catch (RuntimeException e) { Debug.error("could not put the user's own settings back", e); }
         ctx.store().closeStore();

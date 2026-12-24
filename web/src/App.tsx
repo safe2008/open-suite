@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { getIntercept, getRepeater, getStatus, newRepeaterTab, type Intercept, type Repeater, type Status } from './api'
+import { useEffect, useMemo, useState } from 'react'
+import { getIntercept, getRepeater, getStatus, newRepeaterTab, repeatOrganizerItem, type Intercept, type Repeater, type Status } from './api'
 import { HistoryPage } from './HistoryPage'
 import { Gear, Globe, Terminal } from './icons'
 import { InterceptPage } from './InterceptPage'
@@ -7,15 +7,18 @@ import { useAction, useLive, useLiveData } from './live'
 import type { Connection } from './events'
 import { MenuBar } from './MenuBar'
 import { menus } from './menus'
+import { OrganizerPage } from './OrganizerPage'
+import { Page } from './Page'
 import { RepeaterPage } from './RepeaterPage'
 import { StatusBar } from './StatusBar'
 import { useTheme } from './theme'
-import { PROXY_VIEWS, TOOLS, usePlace, type Place } from './tools'
+import { TargetPage } from './TargetPage'
+import { TOOLS, usePlace, viewOf, viewsOf } from './tools'
 
 const NOTHING_HELD: Intercept = { enabled: false, requests: true, responses: false, held: [] }
 const NO_TABS: Repeater = { tabs: [], webSocketTabs: 0 }
 /** What has a page. Everything else says that it has none yet. */
-const BUILT: readonly string[] = ['Proxy', 'Repeater', 'Intercept', 'HTTP history']
+const BUILT: readonly string[] = ['Repeater', 'Logger', 'Organizer', 'Intercept', 'HTTP history', 'Site map', 'Scope']
 
 export function App() {
   const [place, go] = usePlace()
@@ -29,10 +32,11 @@ export function App() {
   const { data: repeater } = useLiveData(live, 'repeater', getRepeater, NO_TABS)
   const bar = useMemo(() => menus(go, theme, setTheme), [go, theme, setTheme])
 
-  const repeat = async (from?: number) => {
-    setTab(await newRepeaterTab(from))
-    go({ tool: 'Repeater' })
+  const showTab = async (opened: Promise<number>) => {
+    setTab(await opened)
+    go('Repeater')
   }
+  const repeat = (from?: number) => act(showTab(newRepeaterTab(from)))
 
   if (live.connection === 'signed-out') {
     return (
@@ -44,7 +48,7 @@ export function App() {
   }
 
   const waiting = intercept.held.length > 0 && <span className="badge">{intercept.held.length}</span>
-  const missing = place.tool === 'Proxy' ? place.proxyView : place.tool
+  const view = viewOf(place)
 
   return (
     <div className="app">
@@ -54,7 +58,7 @@ export function App() {
         <div className="tools">
           <nav aria-label="Tools">
             {TOOLS.map((tool) => (
-              <button type="button" key={tool} aria-current={place.tool === tool ? 'page' : undefined} onClick={() => go({ tool })}>
+              <button type="button" key={tool} aria-current={place.tool === tool ? 'page' : undefined} onClick={() => go(tool)}>
                 {tool}
                 {tool === 'Proxy' && waiting}
               </button>
@@ -66,36 +70,23 @@ export function App() {
           <button type="button" className="icon" disabled aria-label="Open a terminal" title="Open a terminal: not in the Web App yet">
             <Terminal />
           </button>
-          <button type="button" className="icon" aria-label="Settings" title="Settings" onClick={() => go({ tool: 'Settings' })}>
+          <button type="button" className="icon" aria-label="Settings" title="Settings" onClick={() => go('Settings')}>
             <Gear />
           </button>
         </div>
       </header>
-      {place.tool === 'Proxy' && (
+      {view && (
         <div className="views">
-          <nav aria-label="Proxy">
-            {PROXY_VIEWS.map((view) => (
-              <button type="button" key={view} aria-current={place.proxyView === view ? 'page' : undefined} onClick={() => go({ proxyView: view })}>
-                {view}
-                {view === 'Intercept' && (waiting || (intercept.enabled && ' (on)'))}
+          <nav aria-label={place.tool}>
+            {viewsOf(place.tool).map((v) => (
+              <button type="button" key={v} aria-current={v === view ? 'page' : undefined} onClick={() => go(place.tool, v)}>
+                {v}
+                {v === 'Intercept' && (waiting || (intercept.enabled && ' (on)'))}
               </button>
             ))}
           </nav>
           <span className="grow" />
-          {status && (
-            <span>
-              {status.proxyPort > 0 ? (
-                <>
-                  Listening on <code>127.0.0.1:{status.proxyPort}</code>
-                </>
-              ) : (
-                'The proxy is not running'
-              )}
-            </span>
-          )}
-          <a href="/api/ca.cer" download>
-            CA certificate
-          </a>
+          {place.tool === 'Proxy' && status && <Listening port={status.proxyPort} />}
         </div>
       )}
       {failure && (
@@ -103,31 +94,46 @@ export function App() {
           {failure}
         </p>
       )}
-      <Page shown={shows(place, 'Proxy', 'HTTP history')}>
-        <HistoryPage live={live} status={status} onRepeat={(number) => act(repeat(number))} />
+      <Page shown={view === 'HTTP history'}>
+        <HistoryPage live={live} status={status} onRepeat={repeat} />
       </Page>
-      <Page shown={shows(place, 'Proxy', 'Intercept')}>
+      <Page shown={view === 'Intercept'}>
         <InterceptPage intercept={intercept} problem={problem} />
       </Page>
-      <Page shown={shows(place, 'Repeater')}>
-        <RepeaterPage repeater={repeater} selected={tab} onSelect={setTab} onNew={() => act(repeat())} />
+      <Page shown={view === 'Site map' || view === 'Scope'}>
+        <TargetPage live={live} scopeShown={view === 'Scope'} onRepeat={repeat} />
       </Page>
-      {!BUILT.includes(missing) && <NotYet name={missing} />}
+      <Page shown={place.tool === 'Logger'}>
+        <HistoryPage live={live} status={status} everything onRepeat={repeat} />
+      </Page>
+      <Page shown={place.tool === 'Organizer'}>
+        <OrganizerPage live={live} onRepeat={(id) => act(showTab(repeatOrganizerItem(id)))} />
+      </Page>
+      <Page shown={place.tool === 'Repeater'}>
+        <RepeaterPage repeater={repeater} selected={tab} onSelect={setTab} onNew={() => repeat()} />
+      </Page>
+      {!BUILT.includes(view ?? place.tool) && <NotYet name={view ?? place.tool} />}
       <StatusBar live={live} status={status} />
     </div>
   )
 }
 
-function shows(place: Place, tool: Place['tool'], proxyView?: Place['proxyView']): boolean {
-  return place.tool === tool && (proxyView === undefined || place.proxyView === proxyView)
-}
-
-/** Hidden and not removed, so a filter, a place in the list and a half-edited message are there on return. */
-function Page({ shown, children }: { shown: boolean; children: ReactNode }) {
+function Listening({ port }: { port: number }) {
   return (
-    <div className="page" hidden={!shown}>
-      {children}
-    </div>
+    <>
+      <span>
+        {port > 0 ? (
+          <>
+            Listening on <code>127.0.0.1:{port}</code>
+          </>
+        ) : (
+          'The proxy is not running'
+        )}
+      </span>
+      <a href="/api/ca.cer" download>
+        CA certificate
+      </a>
+    </>
   )
 }
 

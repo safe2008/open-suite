@@ -15,11 +15,11 @@ finishes it, with its tests. The main features of every tool come first, in this
   - [x] Menu bar, the desktop's tabs in the desktop's order, unfinished ones saying so
   - [x] Dark and light theme in the desktop's colours
   - [x] Status bar: event log, all issues, memory
-- [ ] Target
-  - [ ] Site map tree with its requests and issues
-  - [ ] Scope editor
-- [ ] Logger: all tools' traffic, filtered
-- [ ] Organizer: saved items, notes, send to Repeater
+- [x] Target
+  - [x] Site map tree with its requests and issues
+  - [x] Scope editor
+- [x] Logger: all tools' traffic, filtered
+- [x] Organizer: saved items, notes, send to Repeater
 - [ ] Dashboard
   - [ ] Launching scans moved to the Core and used by both applications
   - [ ] New scan: addresses, crawl or audit, preset configuration, simple login
@@ -44,7 +44,9 @@ finishes it, with its tests. The main features of every tool come first, in this
 
 - [ ] Proxy: hold WebSocket messages, open the built-in browser
 - [ ] Repeater: group send, WebSocket tabs, comparing responses
-- [ ] Target: site map comparison, issue definitions
+- [ ] Target: site map comparison, issue definitions, scope rules made of expressions, asking whether to stop recording what is out of scope
+- [ ] Logger: pause, export and clear
+- [ ] Organizer: collections
 - [ ] Dashboard: custom scan configurations, recorded logins, API definitions, reports
 - [ ] Intruder: the other payload types, payload processing, saved attacks
 - [ ] Sequencer: live capture

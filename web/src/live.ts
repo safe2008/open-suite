@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { ApiError } from './api'
 import { listen, TOPICS, type Connection, type Topic } from './events'
 
@@ -27,12 +27,17 @@ export function useLive(): Live {
   return { connection, subscribe, signedOut }
 }
 
+/** Whether the page something is on can be seen. What cannot be seen asks for nothing until it can. */
+export const Shown = createContext(true)
+
 /** What {@code load} gives, asked for again whenever the server says the topic changed. {@code load} has to be memoised. */
 export function useLiveData<T>({ subscribe, signedOut }: Live, topic: Topic, load: (signal: AbortSignal) => Promise<T>, initial: T) {
   const [data, setData] = useState(initial)
   const [problem, setProblem] = useState('')
+  const shown = useContext(Shown)
 
   useEffect(() => {
+    if (!shown) return
     const abort = new AbortController()
     let running = false
     let again = false
@@ -66,7 +71,7 @@ export function useLiveData<T>({ subscribe, signedOut }: Live, topic: Topic, loa
       unsubscribe()
       abort.abort()
     }
-  }, [subscribe, signedOut, topic, load])
+  }, [subscribe, signedOut, topic, load, shown])
 
   return { data, problem }
 }
