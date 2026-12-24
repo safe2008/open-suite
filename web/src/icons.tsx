@@ -30,6 +30,70 @@ export const Gear = () => (
   </Icon>
 )
 
+export const Funnel = () => (
+  <Icon>
+    <path d="M3 4h14l-5.4 6.4V16l-3.2-1.6v-4z" />
+  </Icon>
+)
+
+export const Pause = () => (
+  <Icon>
+    <circle cx="10" cy="10" r="7.5" />
+    <path d="M8 7v6M12 7v6" />
+  </Icon>
+)
+
+export const Resume = () => (
+  <Icon>
+    <circle cx="10" cy="10" r="7.5" />
+    <path d="M8.2 6.8l5 3.2-5 3.2z" />
+  </Icon>
+)
+
+export const Help = () => (
+  <Icon>
+    <circle cx="10" cy="10" r="7.5" />
+    <path d="M7.8 8a2.2 2.2 0 1 1 3.2 2c-.7.4-1 .8-1 1.6M10 13.8v.1" />
+  </Icon>
+)
+
+export const More = () => (
+  <Icon>
+    <path d="M10 4.5v.1M10 10v.1M10 15.4v.1" strokeWidth="2.6" />
+  </Icon>
+)
+
+export const Scan = () => (
+  <Icon>
+    <path d="M3.5 9.6L15.5 3.8v12.4zM7.6 10.6l2-1.6 1.6 2 2-2.4" />
+  </Icon>
+)
+
+export const Warning = () => (
+  <Icon>
+    <path d="M10 3.2l7.4 13H2.6zM10 8v4M10 14v.1" />
+  </Icon>
+)
+
+export const Clock = () => (
+  <Icon>
+    <circle cx="10" cy="10" r="7.5" />
+    <path d="M10 5.6V10l2.8 1.8" />
+  </Icon>
+)
+
+export const Columns = () => (
+  <Icon>
+    <path d="M4 5h4.6v10H4zM11.4 5H16v10h-4.6z" fill="currentColor" stroke="none" />
+  </Icon>
+)
+
+export const Rows = () => (
+  <Icon>
+    <path d="M4 5h12v4H4zM4 11h12v4H4z" fill="currentColor" stroke="none" />
+  </Icon>
+)
+
 export const Cross = () => (
   <Icon>
     <path d="M5 5l10 10M15 5L5 15" />

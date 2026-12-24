@@ -209,7 +209,7 @@ function TabPane({ tab, groups, mode, onMode }: PaneProps) {
             onKeyDown={onKeyDown}
           />
         </section>
-        <MessageView title="Response" load={response} empty="Not sent yet." />
+        <MessageView title="Response" load={response} empty="Not sent yet." copy />
       </main>
     </>
   )

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { getTransforms, smartDecode, transform, type Step, type StepKind, type StepResult, type Transforms } from './api'
+import { setDecoderText, useDecoderText } from './decoder'
 import { hexOf, textOf, utf8 } from './bytes'
 
 const NO_TRANSFORMS: Transforms = { decode: [], encode: [], hash: [] }
@@ -12,7 +13,7 @@ const MENUS: readonly [StepKind, string][] = [
 /** Each result can be decoded, encoded or hashed in turn, and all of them follow when the text at the top changes. */
 export function DecoderPage() {
   const [transforms, setTransforms] = useState(NO_TRANSFORMS)
-  const [text, setText] = useState('')
+  const text = useDecoderText()
   const [steps, setSteps] = useState<Step[]>([])
   const [results, setResults] = useState<StepResult[]>([])
   const [problem, setProblem] = useState('')
@@ -60,7 +61,7 @@ export function DecoderPage() {
         </p>
       )}
       <section aria-label="Input">
-        <textarea rows={7} aria-label="Data to decode or encode" spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} />
+        <textarea rows={7} aria-label="Data to decode or encode" spellCheck={false} value={text} onChange={(e) => setDecoderText(e.target.value)} />
         <Choices transforms={transforms} onAdd={(step) => add(0, step)} onSmart={() => void smart(0, data)} />
       </section>
       {steps.slice(0, results.length).map((step, i) => (

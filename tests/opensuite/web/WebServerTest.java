@@ -412,6 +412,11 @@ public final class WebServerTest {
         throw new AssertionError(lines + " lines were expected, and there are " + rows.size());
     }
 
+    private static String ids(WebServer server, String key, String path) throws Exception {
+        return JsonValue.parse(ask(server.port(), "GET", path, key).body()).get("ids").asArray().stream()
+                .map(id -> String.valueOf(id.asInt())).collect(java.util.stream.Collectors.joining(","));
+    }
+
     private void target() {
         Harness.test("the site map lists what was requested and linked to, and puts it in scope", () -> {
             Path home = folder();
@@ -449,6 +454,91 @@ public final class WebServerTest {
                 tree(server, key, "", 2);   // there after reopening, links included
                 JsonValue scope = JsonValue.parse(ask(server.port(), "GET", "/api/scope", key).body());
                 Expect.equal(scope.get("include").asArray().size(), 1, "and so is the scope");
+            });
+        });
+
+        Harness.test("a site in the map is opened, copied, saved, reported and deleted for good", () -> {
+            Path home = folder();
+            File project = home.resolve("work.osuite").toFile();
+            serving(project, home, (session, server) -> {
+                String key = key(server);
+                // The same address twice: the map has the newer, and the older one must not bring the site back.
+                for (int i = 0; i < 2; i++) add(session, "/shop/cart", 200, "<a href='/deep/er/pay'>pay</a><a href='http://other.test/x'>x</a>");
+                for (LogEntry e : session.context().store().all()) session.context().siteMapChanged(e);
+                List<JsonValue> hosts = tree(server, key, "", 2);
+                String shop = "/api/sitemap/" + hosts.get(0).get("id").asInt(), other = "/api/sitemap/" + hosts.get(1).get("id").asInt();
+
+                Expect.equal(tree(server, key, "?open=" + ids(server, key, shop + "/branch"), 7).size(), 7, "all of it is opened");
+                Expect.equal(tree(server, key, "?open=" + ids(server, key, shop + "/branch?requested=1"), 5).size(), 5, "or what was requested");
+
+                String urls = JsonValue.parse(ask(server.port(), "GET", shop + "/urls", key).body()).get("text").asString();
+                Expect.equal(urls, "http://shop.test/shop/cart\nhttp://shop.test/deep/er/pay", "its addresses");
+                String links = JsonValue.parse(ask(server.port(), "GET", shop + "/links", key).body()).get("text").asString();
+                Expect.equal(links, "http://shop.test/deep/er/pay\nhttp://other.test/x", "the links in it");
+                String saved = ask(server.port(), "GET", shop + "/saved", key).body();
+                Expect.isTrue(saved.contains("http://shop.test/shop/cart") && !saved.contains("/deep/er/pay]"), "what was requested is saved");
+                Expect.equal(ask(server.port(), "GET", other + "/saved", key).status(), 409, "nothing was requested there");
+                Expect.equal(post(server, key, other + "/scan?active=1", "").status(), 409, "so nothing is scanned");
+
+                Expect.equal(ask(server.port(), "GET", shop + "/report", key).status(), 409, "no issues yet");
+                for (String host : new String[]{"shop.test", "other.test"})
+                    session.context().addIssue(Issue.builder("Found on " + host).severity(Issue.Severity.LOW).service(new HttpService(host, 80, false)).path("/").build());
+                String report = ask(server.port(), "GET", shop + "/report", key).body();
+                Expect.isTrue(report.contains("Found on shop.test") && !report.contains("Found on other.test"), "a report of its issues only");
+                Expect.equal(post(server, key, shop + "/delete-issues", "").status(), 200, "its issues are deleted");
+                Expect.equal(session.context().issues().stream().map(Issue::title).toList(), List.of("Found on other.test"), "and no others");
+
+                Expect.equal(ask(server.port(), "GET", shop + "/delete", key).status(), 404, "looking deletes nothing");
+                Expect.equal(post(server, key, shop + "/delete", "").status(), 200, "deleted");
+                tree(server, key, "", 1);
+                Expect.equal(post(server, key, shop + "/delete", "").status(), 409, "once");
+                Expect.equal(session.context().store().size(), 2, "the history keeps its record");
+            });
+            serving(project, home, (session, server) -> {
+                Thread.sleep(300);   // the map is filled on a thread of its own
+                Expect.equal(tree(server, key(server), "", 1).get(0).get("label").asString(), "http://other.test", "still gone after reopening");
+            });
+        });
+
+        Harness.test("items chosen in the history are marked, copied, saved, scoped and deleted", () -> {
+            Path home = folder();
+            File project = home.resolve("work.osuite").toFile();
+            serving(project, home, (session, server) -> {
+                String key = key(server);
+                for (String path : new String[]{"/one?a=it's", "/two", "/three"}) add(session, path, 200, "<a href='/next'>x</a>");
+                session.context().store().add(new LogEntry("repeater", new HttpService("shop.test", 80, false),
+                        new HttpMessage("GET /resent HTTP/1.1\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1))));
+                int[] n = session.context().store().all().stream().mapToInt(LogEntry::number).toArray();
+                String items = "/api/history/items/", two = "of=" + n[0] + "," + n[1];
+
+                Expect.equal(post(server, key, items + "highlight?colour=red&" + two, "").status(), 200, "highlighted");
+                Expect.equal(post(server, key, items + "highlight?colour=plaid&" + two, "").status(), 400, "a colour there is not");
+                Expect.equal(post(server, key, items + "notes?of=" + n[0], "look \"here\"").status(), 200, "noted");
+                JsonValue row = JsonValue.parse(ask(server.port(), "GET", "/api/history/" + n[0], key).body());
+                Expect.equal(row.get("highlight").asString() + row.get("notes").asString(), "redlook \"here\"", "both are in its row");
+
+                String curl = JsonValue.parse(ask(server.port(), "GET", items + "curl?" + two, key).body()).get("text").asString();
+                Expect.isTrue(curl.lines().count() == 2 && curl.contains("it'\\''s"), "a command for each, quoted for the shell");
+                Expect.equal(JsonValue.parse(ask(server.port(), "GET", items + "links?" + two, key).body()).get("text").asString(), "http://shop.test/next", "each link once");
+                String saved = ask(server.port(), "GET", items + "saved?" + two, key).body();
+                Expect.isTrue(saved.contains("/two") && !saved.contains("/three"), "only what was chosen is saved");
+
+                Expect.isFalse(JsonValue.parse(ask(server.port(), "GET", items + "scope?of=" + n[1], key).body()).get("inScope").asBoolean(), "not in scope");
+                post(server, key, items + "scope?in=1&of=" + n[1], "");
+                Expect.isTrue(JsonValue.parse(ask(server.port(), "GET", items + "scope?of=" + n[1], key).body()).get("inScope").asBoolean(), "in scope");
+                post(server, key, items + "sitemap?of=" + n[1], "");
+                tree(server, key, "", 1);
+
+                Expect.equal(post(server, key, items + "delete?of=" + n[1] + ",999999", "").status(), 200, "deleted");
+                Expect.equal(post(server, key, items + "delete?of=" + n[1], "").status(), 409, "once");
+                Expect.equal(post(server, key, items + "delete?of=x", "").status(), 400, "a number that is none");
+                Expect.equal(session.context().store().size(), 3, "and only that");
+            });
+            serving(project, home, (session, server) -> {
+                String key = key(server);
+                Expect.equal(session.context().store().get(0).highlight() + session.context().store().size(), "red3", "kept in the project");
+                Expect.equal(post(server, key, "/api/history/clear", "").status(), 200, "cleared");
+                Expect.equal(session.context().store().all().stream().map(LogEntry::tool).toList(), List.of("repeater"), "what other tools sent stays");
             });
         });
 
@@ -521,9 +611,10 @@ public final class WebServerTest {
             ScanTask scan = new ScanTask(ScanTask.Type.AUDIT, "Crawl and audit of shop.test", "Crawl and audit - Fast");
             scan.sites().add(shop.url(), shop.url() + "/");
             scan.log("first");
-            scan.log("second");
+            scan.log("second could not be read");
+            scan.rules().started("40012", shop.url() + "/a");
             session.context().addTask(scan);
-            byte[] request = "GET /a HTTP/1.1\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1);
+            byte[] request = "GET /a?q=1 HTTP/1.1\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1);
             for (HttpService service : new HttpService[]{shop, other})
                 for (String tool : new String[]{"crawl", "audit", "proxy"}) session.context().store().add(new LogEntry(tool, service, new HttpMessage(request)));
             for (String[] found : new String[][]{{"Its own", "Scan " + scan.number}, {"Another's", "Scan 0"}}) {
@@ -534,7 +625,11 @@ public final class WebServerTest {
 
             String at = "/api/tasks/" + scan.number;
             JsonValue detail = JsonValue.parse(ask(server.port(), "GET", at, key).body());
-            Expect.equal(detail.get("log").at(0).get("line").asString(), "second", "the newest line first");
+            Expect.equal(detail.get("log").at(0).get("line").asString(), "second could not be read", "the newest line first");
+            Expect.equal(detail.get("log").at(0).get("type").asString() + detail.get("log").at(1).get("type").asString(), "ErrorInfo", "what went wrong is told apart");
+            JsonValue item = detail.get("items").at(0);
+            Expect.equal(item.get("requests").asInt() + " " + item.get("parameters").asInt() + " " + item.get("issues").asInt(), "1 1 1", "what the audit sent to the address and found");
+            Expect.equal(ask(server.port(), "GET", "/api/history/" + item.get("first").asInt() + "/parameters", key).body(), "[{\"name\":\"q\",\"type\":\"URL\"}]", "the parameters of its first request");
             Expect.equal(JsonValue.parse(ask(server.port(), "GET", at + "/history", key).body()).get("total").asInt(), 2, "what the engine sent to its site");
             JsonValue issues = JsonValue.parse(ask(server.port(), "GET", at + "/issues", key).body());
             Expect.equal(issues.get("total").asInt() + issues.get("issues").at(0).get("title").asString(), "1Its own", "what it found");

@@ -6,7 +6,19 @@ export interface Item {
   run?: () => void
   href?: string
   checked?: boolean
+  /** Asked in place of its name on the first click, and done on the second: for what cannot be undone, or attacks. */
+  sure?: string
+  /** Why it cannot be chosen now, for an item that is in the Web App. */
+  why?: string
+  /** What opens beneath it. */
+  items?: Item[]
+  color?: string
 }
+
+const CAN_CHOOSE = '[role^="menuitem"]:not([aria-disabled])'
+
+/** What the arrow keys go through. */
+export const itemsOf = (menu: Element | null): HTMLElement[] => [...(menu?.querySelectorAll<HTMLElement>(CAN_CHOOSE) ?? [])]
 
 export interface Menu {
   label: string
@@ -20,7 +32,7 @@ export function MenuBar({ menus }: { menus: Menu[] }) {
 
   useEffect(() => {
     if (open === null) return
-    bar.current?.querySelector<HTMLElement>('[role^="menuitem"]:not([aria-disabled])')?.focus()
+    itemsOf(bar.current)[0]?.focus()
     const outside = (e: PointerEvent) => {
       if (!bar.current?.contains(e.target as Node)) setOpen(null)
     }
@@ -35,7 +47,7 @@ export function MenuBar({ menus }: { menus: Menu[] }) {
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (open === null) return
-    const items = [...(bar.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([aria-disabled])') ?? [])]
+    const items = itemsOf(bar.current)
     const at = items.indexOf(document.activeElement as HTMLElement)
     const beside = (step: number) => setOpen(menus[(menus.findIndex((m) => m.label === open) + step + menus.length) % menus.length].label)
     if (e.key === 'Escape') close()
@@ -63,13 +75,7 @@ export function MenuBar({ menus }: { menus: Menu[] }) {
           </button>
           {open === label && (
             <div className="menu" role="menu" aria-label={label}>
-              {groups.map((items, i) => (
-                <div role="group" key={i}>
-                  {items.map((item) => (
-                    <MenuItem key={item.label} item={item} onDone={close} />
-                  ))}
-                </div>
-              ))}
+              <MenuGroups groups={groups} onDone={close} />
             </div>
           )}
         </div>
@@ -78,7 +84,36 @@ export function MenuBar({ menus }: { menus: Menu[] }) {
   )
 }
 
-function MenuItem({ item: { label, run, href, checked }, onDone }: { item: Item; onDone: () => void }) {
+/** The items of a menu, with a line between the groups. */
+export function MenuGroups({ groups, onDone }: { groups: Item[][]; onDone: () => void }) {
+  return groups.map((items, i) => (
+    <div role="group" key={i}>
+      {items.map((item) => (
+        <MenuItem key={item.label} item={item} onDone={onDone} />
+      ))}
+    </div>
+  ))
+}
+
+function MenuItem({ item: { label, run, href, checked, sure, why, items, color }, onDone }: { item: Item; onDone: () => void }) {
+  const [asked, setAsked] = useState(false)
+  const [open, setOpen] = useState(false)
+  if (items) {
+    return (
+      <>
+        <button type="button" role="menuitem" aria-haspopup="menu" aria-expanded={open} tabIndex={-1} onClick={() => setOpen(!open)}>
+          {label} <span aria-hidden="true">{open ? '▾' : '▸'}</span>
+        </button>
+        {open && (
+          <div className="inner" role="menu" aria-label={label}>
+            {items.map((item) => (
+              <MenuItem key={item.label} item={item} onDone={onDone} />
+            ))}
+          </div>
+        )}
+      </>
+    )
+  }
   if (href) {
     return (
       <a role="menuitem" tabIndex={-1} href={href} target="_blank" rel="noreferrer" onClick={onDone}>
@@ -86,9 +121,9 @@ function MenuItem({ item: { label, run, href, checked }, onDone }: { item: Item;
       </a>
     )
   }
-  if (!run) {
+  if (!run || why) {
     return (
-      <span role="menuitem" aria-disabled="true" title="Not in the Web App yet">
+      <span role="menuitem" aria-disabled="true" title={why ?? 'Not in the Web App yet'}>
         {label}
       </span>
     )
@@ -99,12 +134,19 @@ function MenuItem({ item: { label, run, href, checked }, onDone }: { item: Item;
       role={checked === undefined ? 'menuitem' : 'menuitemradio'}
       aria-checked={checked}
       tabIndex={-1}
+      className={asked ? 'sure' : undefined}
       onClick={() => {
-        onDone()
+        if (sure && !asked) {
+          setAsked(true)
+          return
+        }
+        // Before the menu goes: a browser lets only what a click started use the clipboard.
         run()
+        onDone()
       }}
     >
-      {label}
+      {color && <span className="swatch" style={{ background: color }} />}
+      {asked ? sure : label}
     </button>
   )
 }

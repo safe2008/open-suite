@@ -74,7 +74,8 @@ test.beforeAll(async () => {
     .createServer((req, res) => {
       res.statusCode = req.url === '/missing' ? 404 : 200
       res.setHeader('Content-Type', 'text/html')
-      res.end(`<script>document.title='run'</script><p>page ${req.url}</p>`)
+      const filler = req.url === '/large' ? 'x'.repeat(2 * 1024 * 1024) : ''
+      res.end(`<script>document.title='run'</script>${filler}<p>page ${req.url}</p>`)
     })
     .listen(0, '127.0.0.1')
   await new Promise((done) => site.once('listening', done))
@@ -166,6 +167,39 @@ test('a request is held, edited in one tab and gone from the other', async ({ pa
   await other.getByRole('button', { name: 'Forward all' }).click()
   expect(await second).toContain('page /second')
   await expect(page.getByText('Waiting for a request.')).toBeVisible()
+})
+
+test('the response in Repeater is copied whole, also when only its beginning is shown', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  const { link, proxyPort } = await start()
+  await visit(proxyPort, '/item')
+  await page.goto(link)
+  await page.locator('tbody tr', { hasText: '/item' }).first().click()
+  await page.getByRole('button', { name: 'Send to Repeater' }).click()
+
+  const request = page.getByLabel('Request to send')
+  const response = page.locator('.exchange').getByRole('region', { name: 'Response' })
+  const copy = response.getByRole('button', { name: 'Copy', exact: true })
+  const copied = response.getByRole('button', { name: 'Copied' })
+  await expect(response).toContainText('Not sent yet.')
+  await expect(copy).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(response).toContainText('page /item')
+  if (process.env.SHOT) await response.screenshot({ path: process.env.SHOT })
+  await copy.click()
+  await expect(copied).toBeVisible()
+  const text = await page.evaluate(() => navigator.clipboard.readText())
+  expect(text).toMatch(/^HTTP\/1\.1 200 OK\r?\n/)
+  expect(text).toMatch(/<p>page \/item<\/p>$/)
+
+  // Another response has not been copied yet.
+  await request.fill((await request.inputValue()).replace('/item', '/large'))
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(response.getByRole('button', { name: /^Show all/ })).toBeVisible()
+  await copy.click()
+  await expect(copied).toBeVisible()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/<p>page \/large<\/p>$/)
 })
 
 test('a request is repeated with an edit, in step with another window, and kept', async ({ page, context }) => {
@@ -313,6 +347,100 @@ test('the site map fills as traffic passes, and a site in it is put in scope', a
   await expect(page.getByRole('region', { name: 'Include in scope' })).toBeVisible()
 })
 
+test('a right click on a site opens, copies, saves and deletes what is in it', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  const { link, proxyPort } = await start()
+  await visit(proxyPort, '/area/one')
+  await visit(proxyPort, '/area/two')
+  await page.goto(link)
+  await tool(page, 'Target').click()
+  const lines = page.getByRole('tree', { name: 'Site map' }).getByRole('treeitem')
+  const host = lines.first()
+  const choose = async (...names: (string | RegExp)[]) => {
+    await host.click({ button: 'right' })
+    for (const name of names) await page.getByRole('menuitem', { name }).click()
+  }
+  await choose('Expand branch')
+  await expect(lines).toHaveCount(4)
+  await host.click({ button: 'right' })
+  await expect(page.getByRole('menu')).toContainText(/http:\/\/127\.0\.0\.1:\d+\//)
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-sitemenu.png') })
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('menu')).toHaveCount(0)
+
+  await choose('Add to scope')
+  await expect(host).toContainText('in scope')
+  await choose('Copy URLs in this host')
+  await expect(page.getByRole('status').filter({ hasText: 'Copied addresses: 2.' })).toBeVisible()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/\/area\/one\nhttp.*\/area\/two$/)
+  const saving = page.waitForEvent('download')
+  await choose('Save items')
+  expect((await saving).suggestedFilename()).toBe('open-suite-items-127.0.0.1.xml')
+  await choose(/^Scan$/)
+  const dialog = page.getByRole('dialog', { name: 'New scan' })
+  await expect(dialog.getByLabel(/Addresses to scan/)).toHaveValue(/^http:\/\/127\.0\.0\.1:\d+\/$/)
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+
+  if (canScan) {
+    await choose('Passively scan this host')
+    const card = page.getByRole('region', { name: 'Tasks' }).getByRole('listitem').filter({ hasText: 'Passive scan of 2 requests' })
+    await expect(card).toContainText('Finished', { timeout: 45_000 })
+    await tool(page, 'Target').click()
+  }
+  await choose('Delete host', 'Take this host out of the map?')
+  await expect(lines).toHaveCount(0)
+})
+
+test('several items of the history are marked, sent and deleted from its menu', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  const { link, proxyPort } = await start()
+  for (const path of ['/a', '/b', '/c', '/d']) await visit(proxyPort, path)
+  await page.goto(link)
+  const rows = page.locator('tbody tr:visible')
+  const chosen = page.locator('tbody tr[aria-selected=true]:visible')
+  await rows.nth(1).click()
+  await rows.nth(3).click({ modifiers: ['Shift'] })
+  await expect(chosen).toHaveCount(3)
+  await rows.nth(2).click({ modifiers: ['ControlOrMeta'] })
+  await expect(chosen).toHaveCount(2)
+
+  const choose = async (...names: string[]) => {
+    await chosen.first().click({ button: 'right' })
+    for (const name of names) await page.getByRole('menuitem', { name, exact: true }).click()
+  }
+  await choose('Copy selected URLs')
+  await expect(page.getByRole('status').filter({ hasText: 'Copied addresses: 2.' })).toBeVisible()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toMatch(/\/c\nhttp.*\/a$/)
+  await choose('Highlight', 'Red')
+  await expect(page.locator('tr[data-highlight=red]')).toHaveCount(2)
+  await choose('Add notes')
+  await page.getByRole('dialog', { name: 'Notes' }).getByRole('textbox').fill('look here')
+  await page.getByRole('dialog', { name: 'Notes' }).getByRole('button', { name: 'Save' }).click()
+  await expect(rows.filter({ hasText: 'look here' })).toHaveCount(2)
+  await chosen.first().click({ button: 'right' })
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-historymenu.png') })
+  await page.keyboard.press('Escape')
+  await choose('Send to Decoder')
+  await tool(page, 'Decoder').click()
+  await expect(page.getByLabel('Data to decode or encode')).toHaveValue(/^GET \/c /)
+  await tool(page, 'Proxy').click()
+  await choose('Send to Repeater')
+  await expect(page.getByRole('group', { name: 'Repeater tabs' }).getByRole('button')).toHaveCount(3)
+  await tool(page, 'Proxy').click()
+
+  // One that is not chosen is chosen by the click, and the others no longer are.
+  await rows.nth(0).click({ button: 'right' })
+  await expect(chosen).toHaveCount(1)
+  await page.getByRole('menuitem', { name: 'Delete item' }).click()
+  await expect(rows).toHaveCount(4)
+  await page.getByRole('menuitem', { name: 'Delete 1 item for good?' }).click()
+  await expect(rows).toHaveCount(3)
+  await rows.nth(0).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Clear history' }).click()
+  await page.getByRole('menuitem', { name: 'Clear the entire history for good?' }).click()
+  await expect(rows).toHaveCount(0)
+})
+
 test('an item is set aside with notes, and the Logger shows what every tool sent', async ({ page }) => {
   const { link, proxyPort } = await start()
   await visit(proxyPort, '/set-aside')
@@ -350,19 +478,30 @@ test('the Dashboard has the two live tasks, and says what a scan needs', async (
   const cards = page.getByRole('region', { name: 'Tasks' }).getByRole('listitem')
   await expect(cards).toHaveCount(2)
   await visit(proxyPort, '/crawled')
-  // The crawl counts what passes through the proxy.
+  // The newest first, as in the desktop.
+  const [audit, crawl] = [cards.nth(0), cards.nth(1)]
   const details = page.getByRole('region', { name: 'Task details' })
-  await expect(details.getByRole('region', { name: 'Task progress' })).toContainText(/Locations found[1-9]/)
+  await crawl.getByRole('button', { name: /Live passive crawl/ }).click()
+  await expect(details.getByRole('region', { name: 'Task progress' })).toContainText(/Site map items added:[1-9]/)
 
-  await cards.nth(1).getByRole('button', { name: /Live audit/ }).click()
-  await cards.nth(1).getByRole('button', { name: 'Pause' }).click()
-  await expect(cards.nth(1)).toContainText('Paused')
+  await audit.getByRole('button', { name: /Live audit/ }).click()
+  await expect(details.getByRole('region', { name: 'Task configuration' })).toContainText('Proxy (all traffic)')
+  await audit.getByRole('switch', { name: 'Capturing' }).click()
+  await expect(details.getByRole('switch', { name: 'Capturing' })).not.toBeChecked()
   await details.getByRole('button', { name: 'Event log' }).click()
   await expect(details).toContainText('Capture paused')
-  await cards.nth(1).getByRole('button', { name: 'Resume' }).click()
-  await expect(cards.nth(1)).toContainText('Running')
-  for (const name of ['Audit items', /^Issues/, 'Logger', 'Audit log', 'Summary']) await details.getByRole('button', { name }).click()
+  await details.getByRole('button', { name: 'Info' }).click()
+  await expect(details).toContainText('No events to show.')
+  await audit.getByRole('button', { name: 'Resume' }).click()
+  await expect(audit.getByRole('switch', { name: 'Capturing' })).toBeChecked()
+  for (const name of ['Audit items', 'Issues', 'Logger', 'Audit log', 'Summary']) await details.getByRole('navigation').getByRole('button', { name, exact: true }).click()
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-dashboard.png') })
+
+  await page.getByRole('region', { name: 'Tasks' }).getByText('Filter').click()
+  await page.getByRole('group', { name: 'Kind' }).getByRole('button', { name: 'Live task' }).click()
+  await expect(cards).toHaveCount(0)
+  await page.getByRole('group', { name: 'Kind' }).getByRole('button', { name: 'Live task' }).click()
+  await page.getByRole('region', { name: 'Tasks' }).getByText('Filter').click()
 
   if (!canScan) await expect(page.getByRole('alert')).toContainText(/\.\/fetch-(zap|browser)\.sh/)
   await page.getByRole('button', { name: 'New scan' }).click()
@@ -374,8 +513,9 @@ test('the Dashboard has the two live tasks, and says what a scan needs', async (
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await expect(dialog).toHaveCount(0)
 
-  await cards.nth(1).getByRole('button', { name: 'Delete' }).click()
-  await cards.nth(1).getByRole('button', { name: 'Stop and delete?' }).click()
+  await crawl.getByRole('button', { name: 'More' }).click()
+  await page.getByRole('menuitem', { name: 'Delete' }).click()
+  await page.getByRole('menuitem', { name: 'Stop and delete?' }).click()
   await expect(cards).toHaveCount(1)
 })
 
@@ -699,6 +839,16 @@ test('a scan started from the page crawls with a browser and finds what is wrong
     await expect(card).toContainText('Finished', { timeout: 420_000 })
     if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-scanned.png') })
     expect([...asked]).toContain('/search')
+    const details = page.getByRole('region', { name: 'Task details' })
+    await details.getByRole('button', { name: 'Audit items' }).click()
+    await details.getByRole('row', { name: /\/search/ }).first().click()
+    await expect(details.getByRole('region', { name: 'Request' })).toContainText('GET /search')
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-audit-items.png') })
+    await details.getByRole('navigation').getByRole('button', { name: 'Issues', exact: true }).click()
+    await details.getByRole('row', { name: /Cross Site Scripting \(Reflected\)/ }).first().click()
+    await details.getByRole('navigation', { name: 'Of the chosen issue' }).getByRole('button', { name: 'Response' }).click()
+    await expect(details.getByRole('region', { name: 'Response' })).toContainText('You searched for')
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-issues.png') })
     await page.getByRole('button', { name: 'All issues' }).click()
     await expect(page.getByRole('region', { name: 'All issues' })).toContainText('Cross Site Scripting (Reflected)')
   } finally {

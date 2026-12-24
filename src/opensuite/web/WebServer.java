@@ -12,11 +12,16 @@ import opensuite.core.SuiteContext;
 import opensuite.core.WebSocketStore;
 import opensuite.organizer.OrganizerItem;
 import opensuite.repeater.RepeaterSession;
+import opensuite.report.Export;
+import opensuite.report.Report;
 import opensuite.web.Changes.Topic;
 
+import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.OutputStreamWriter;
+import java.io.Writer;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
@@ -24,6 +29,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -45,7 +51,11 @@ import java.util.regex.Pattern;
  * GET /api/history?tool=&amp;q=&amp;method=&amp;status=&amp;limit=   the newest matching rows of the proxy's history, or
  *                                      of another tool's traffic; an empty tool is all of them
  * GET /api/history/{number}            one row
- * GET /api/history/{number}/request    its bytes, and /response; the first megabyte unless full=1
+ * GET /api/history/{number}/request    its bytes, and /response; the first megabyte unless full=1. /parameters is a list
+ * GET /api/history/items/{what}?of=    of the items with these numbers: scope says whether all are in it, links and curl
+ *                                      are text to copy, and saved is a file of them
+ * POST /api/history/items/{what}?of=   scope?in=, scan?active=, highlight?colour=, notes with them in the body, sitemap or
+ *                                      delete; /api/history/clear empties the proxy's history
  * GET /api/intercept                   whether messages are held, and those that are, oldest first
  * GET /api/intercept/{id}              the bytes of a held message; the first megabyte unless full=1
  * POST /api/intercept?enabled=&amp;requests=&amp;responses=   hold messages, and which
@@ -62,6 +72,9 @@ import java.util.regex.Pattern;
  *                                      /forward through its sends, /group?name= and /target?host=&amp;port=&amp;secure=
  * GET /api/sitemap?open=&amp;inScope=      the tree, with the nodes whose ids are listed opened
  * GET /api/sitemap/{id}/items          the addresses at or below a node, and /issues; POST /api/sitemap/{id}/scope?in=
+ * GET /api/sitemap/{id}/branch?requested=   the nodes to open to see all of it; /urls and /links are text to copy, and
+ *                                      /saved and /report files of its requests and its issues
+ * POST /api/sitemap/{id}/delete        take it out of the map; /delete-issues, and /scan?active= audits what was requested
  * GET /api/scope                       its rules; POST /api/scope/{include|exclude}/{add|remove|enable|disable}?rule=
  * GET /api/issue?key=                  an advisory; /api/issue/request and /response for its evidence
  * GET /api/organizer                   what was set aside, and /{id}/request and /response
@@ -103,10 +116,11 @@ public final class WebServer implements AutoCloseable {
     /** Where the built pages are on the class path; see web/ for their source. */
     private static final String PAGES = "/opensuite/web/static";
     private static final Pattern PAGE = Pattern.compile("/(index\\.html|favicon\\.svg|assets/[A-Za-z0-9_.-]+)");
-    private static final Pattern ENTRY = Pattern.compile("/api/history/(\\d{1,9})(?:/(request|response))?");
+    private static final Pattern ENTRY = Pattern.compile("/api/history/(\\d{1,9})(?:/(request|response|parameters))?");
+    private static final Pattern ITEMS = Pattern.compile("/api/history/items/([a-z]+)");
     private static final Pattern HELD = Pattern.compile("/api/intercept/(\\d{1,18})");
     private static final Pattern RELEASE = Pattern.compile("/api/intercept/(\\d{1,18}|all)/(forward|drop)");
-    private static final Pattern NODE = Pattern.compile("/api/sitemap/(\\d{1,18})/(items|issues|scope)");
+    private static final Pattern NODE = Pattern.compile("/api/sitemap/(\\d{1,18})/([a-z-]+)");
     private static final Pattern KEPT = Pattern.compile("/api/organizer/(\\d{1,18})/([a-z]+)");
     private static final Pattern AGENT = Pattern.compile("/api/agents/(\\d{1,9})/([a-z]+)");
     private static final Pattern ASKED = Pattern.compile("/api/agents/asked/(\\d{1,18})");
@@ -123,6 +137,9 @@ public final class WebServer implements AutoCloseable {
             "html", "text/html; charset=utf-8", "js", "text/javascript; charset=utf-8",
             "css", "text/css; charset=utf-8", "svg", "image/svg+xml");
     private static final String JSON = "application/json; charset=utf-8", TEXT = "text/plain; charset=utf-8";
+
+    private static final String GONE = "This is no longer in the site map.", NOT_REQUESTED = "Nothing here has been requested yet.",
+            NOT_IN_HISTORY = "This is no longer in the history.";
 
     static final int SHOWN_BYTES = 1024 * 1024;
     private static final Pattern TAB = Pattern.compile("/api/repeater/(\\d{1,18})/([a-z]+)");
@@ -149,6 +166,7 @@ public final class WebServer implements AutoCloseable {
 
     private final WebSession session;
     private final HistoryApi history;
+    private final HistoryItems items;
     private final RepeaterApi repeater;
     private final SuiteApi suite;
     private final TargetApi target;
@@ -181,6 +199,7 @@ public final class WebServer implements AutoCloseable {
         this.nextLink = nextLink;
         this.session = session;
         this.history = new HistoryApi(session.context().store());
+        this.items = new HistoryItems(session.context(), () -> changes.changed(Topic.HISTORY));
         this.repeater = new RepeaterApi(session.repeater());
         this.server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 0);
         this.access = new Access(server.getAddress().getPort());
@@ -275,8 +294,12 @@ public final class WebServer implements AutoCloseable {
         Interceptor interceptor = session.interceptor();
         Matcher release = RELEASE.matcher(path), tab = TAB.matcher(path);
         Matcher node = NODE.matcher(path), rule = RULE.matcher(path);
-        if (node.matches() && node.group(2).equals("scope")) {
-            changeTarget(ex, target.setInScope(Long.parseLong(node.group(1)), flag(query, "in")));
+        if (node.matches()) { changeNode(ex, Long.parseLong(node.group(1)), node.group(2), query); return; }
+        Matcher chosen = ITEMS.matcher(path);
+        if (chosen.matches()) { changeItems(ex, items.of(query.getOrDefault("of", "")), chosen.group(1), query); return; }
+        if (path.equals("/api/history/clear")) {
+            items.clear();
+            send(ex, 200, JSON, bytes("{}"));
             return;
         }
         String answer = switch (path) {
@@ -411,6 +434,98 @@ public final class WebServer implements AutoCloseable {
         send(ex, 200, JSON, bytes("{}"));
     }
 
+    private void changeNode(HttpExchange ex, long id, String what, Map<String, String> query) throws IOException {
+        switch (what) {
+            case "scope" -> changeTarget(ex, target.setInScope(id, flag(query, "in")));
+            case "delete" -> changeTarget(ex, target.delete(id));
+            case "delete-issues" -> {
+                var here = target.issuesOf(id);
+                here.ifPresent(session.context()::removeIssuesWhere);
+                changeTarget(ex, here.isPresent());
+            }
+            case "scan" -> {
+                boolean active = flag(query, "active");
+                var requested = target.requested(id);
+                if (requested.isEmpty()) error(ex, 409, GONE);
+                else scan(ex, requested.get(), active);
+            }
+            default -> error(ex, 404, "There is nothing at this address.");
+        }
+    }
+
+    private void node(HttpExchange ex, long id, String what) throws IOException {
+        Optional<String> found;
+        switch (what) {
+            case "items" -> found = target.items(id);
+            case "issues" -> found = target.issuesOf(id).map(suite::issues);
+            case "branch" -> found = target.branch(id, flag(query(ex), "requested"));
+            case "urls" -> found = target.urls(id);
+            case "links" -> found = target.links(id);
+            case "saved" -> { saved(ex, id); return; }
+            case "report" -> { report(ex, id); return; }
+            default -> { error(ex, 404, "There is nothing at this address."); return; }
+        }
+        if (found.isEmpty()) error(ex, 404, GONE);
+        else send(ex, 200, JSON, bytes(found.get()));
+    }
+
+    private void scan(HttpExchange ex, List<LogEntry> requested, boolean active) throws IOException {
+        if (requested.isEmpty()) error(ex, 409, NOT_REQUESTED);
+        else send(ex, 200, JSON, bytes("{\"number\":" + tasks.audit(requested, active) + "}"));
+    }
+
+    private void changeItems(HttpExchange ex, List<LogEntry> chosen, String what, Map<String, String> query) throws IOException {
+        if (chosen.isEmpty()) { error(ex, 409, NOT_IN_HISTORY); return; }
+        switch (what) {
+            case "scope" -> items.setInScope(chosen, flag(query, "in"));
+            case "highlight" -> items.highlight(chosen, query.getOrDefault("colour", ""));
+            case "notes" -> items.setNotes(chosen, new String(edited(ex), StandardCharsets.UTF_8));
+            case "sitemap" -> items.addToSiteMap(chosen);
+            case "delete" -> items.delete(chosen);
+            case "scan" -> { scan(ex, HistoryItems.requested(chosen), flag(query, "active")); return; }
+            default -> { error(ex, 404, "There is nothing at this address."); return; }
+        }
+        send(ex, 200, JSON, bytes("{}"));
+    }
+
+    private void items(HttpExchange ex, List<LogEntry> chosen, String what) throws IOException {
+        if (chosen.isEmpty()) { error(ex, 404, NOT_IN_HISTORY); return; }
+        switch (what) {
+            case "scope" -> send(ex, 200, JSON, bytes("{\"inScope\":" + items.inScope(chosen) + "}"));
+            case "links" -> send(ex, 200, JSON, bytes(TargetApi.linksIn(chosen)));
+            case "curl" -> send(ex, 200, JSON, bytes(HistoryItems.curl(chosen)));
+            case "saved" -> save(ex, HistoryItems.requested(chosen));
+            default -> error(ex, 404, "There is nothing at this address.");
+        }
+    }
+
+    /** The requests and responses of a node, written as they are read, since a site's can be more than fits in memory. */
+    private void saved(HttpExchange ex, long id) throws IOException {
+        var requested = target.requested(id);
+        if (requested.isEmpty()) error(ex, 404, GONE);
+        else save(ex, requested.get());
+    }
+
+    private static void save(HttpExchange ex, List<LogEntry> requested) throws IOException {
+        if (requested.isEmpty()) { error(ex, 409, NOT_REQUESTED); return; }
+        ex.getResponseHeaders().set("Content-Type", "application/octet-stream");
+        ex.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"items.xml\"");
+        ex.sendResponseHeaders(200, 0);
+        try (Writer out = new BufferedWriter(new OutputStreamWriter(ex.getResponseBody(), StandardCharsets.UTF_8))) {
+            Export.writeItems(out, requested, true);
+        }
+    }
+
+    private void report(HttpExchange ex, long id) throws IOException {
+        var here = target.issuesOf(id);
+        if (here.isEmpty()) { error(ex, 404, GONE); return; }
+        Report.Options options = new Report.Options();
+        List<Issue> issues = Report.chosen(session.context().issues().stream().filter(here.get()).toList(), options);
+        if (issues.isEmpty()) { error(ex, 409, "There are no issues here to report."); return; }
+        ex.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"report.html\"");
+        send(ex, 200, "application/octet-stream", bytes(Report.html(issues, options)));
+    }
+
     private void changeTarget(HttpExchange ex, boolean done) throws IOException {
         if (done) send(ex, 200, JSON, bytes(target.scope()));
         else error(ex, 409, "This is no longer there.");
@@ -529,14 +644,10 @@ public final class WebServer implements AutoCloseable {
             captured(ex, message == null ? new byte[0] : message.raw(), "organizer-" + kept.group(2));
             return;
         }
+        Matcher chosen = ITEMS.matcher(path);
+        if (chosen.matches()) { items(ex, items.of(query(ex).getOrDefault("of", "")), chosen.group(1)); return; }
         Matcher node = NODE.matcher(path);
-        if (node.matches() && !node.group(2).equals("scope")) {
-            long id = Long.parseLong(node.group(1));
-            Optional<String> found = node.group(2).equals("items") ? target.items(id) : target.issuesOf(id).map(suite::issues);
-            if (found.isEmpty()) error(ex, 404, "This is no longer in the site map.");
-            else send(ex, 200, JSON, bytes(found.get()));
-            return;
-        }
+        if (node.matches()) { node(ex, Long.parseLong(node.group(1)), node.group(2)); return; }
         Matcher entry = ENTRY.matcher(path);
         if (entry.matches()) { entry(ex, Integer.parseInt(entry.group(1)), entry.group(2)); return; }
         switch (path) {
@@ -587,6 +698,7 @@ public final class WebServer implements AutoCloseable {
         Optional<LogEntry> found = history.find(number);
         if (found.isEmpty()) { error(ex, 404, "Item " + number + " is no longer in the history."); return; }
         if (side == null) { send(ex, 200, JSON, bytes(HistoryApi.row(found.get()))); return; }
+        if (side.equals("parameters")) { send(ex, 200, JSON, bytes(HistoryApi.parameters(found.get()))); return; }
         captured(ex, HistoryApi.bytes(found.get(), side.equals("request")), number + "-" + side);
     }
 

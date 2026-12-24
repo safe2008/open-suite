@@ -11,20 +11,29 @@ import opensuite.core.SuiteContext;
 import opensuite.engine.ScanAuth;
 import opensuite.engine.ScanConfig;
 import opensuite.engine.ScanRunner;
+import opensuite.engine.ZapScanner;
 import opensuite.proxy.EmbeddedBrowser;
 
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Predicate;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /** The Dashboard as its page sees it: the tasks, how far each has got, and starting a scan. */
 final class TasksApi {
 
     private static final int MOST_ADDRESSES = 1000, MOST_ITEMS = 1000;
+
+    private static final String NO_ENGINE =
+            "The scan engine (ZAP) is not installed. Run ./fetch-zap.sh in Open Suite's folder, then start the Web App again.";
+
+    /** A line that reports something going wrong, as the desktop tells them apart. */
+    private static final Pattern WRONG = Pattern.compile("(?i)\\b(error|failed|could not|was not accepted)\\b");
 
     private final WebSession session;
     private final SuiteContext ctx;
@@ -44,7 +53,7 @@ final class TasksApi {
 
     /** What has to be installed before a scan can run, or empty when nothing has. */
     private static String missing() {
-        if (!ScanRunner.available()) return "The scan engine (ZAP) is not installed. Run ./fetch-zap.sh in Open Suite's folder, then start the Web App again.";
+        if (!ScanRunner.available()) return NO_ENGINE;
         if (!EmbeddedBrowser.readyForScans()) return "A scan needs Open Suite's browser, which is not installed. Run ./fetch-browser.sh in Open Suite's folder.";
         return "";
     }
@@ -56,14 +65,21 @@ final class TasksApi {
                 + ",\"title\":" + Json.quote(t.title())
                 + ",\"configuration\":" + Json.quote(t.configuration())
                 + ",\"scope\":" + Json.quote(t.scope())
-                + ",\"live\":" + (t.type() == ScanTask.Type.LIVE_PASSIVE)
+                + ",\"kind\":" + Json.quote(kind(t))
                 + ",\"state\":" + Json.quote(t.stateLabel())
                 + ",\"progress\":" + progress
                 + ",\"high\":" + t.high() + ",\"medium\":" + t.medium() + ",\"low\":" + t.low() + ",\"info\":" + t.info()
                 + ",\"requests\":" + t.requests()
                 + ",\"locations\":" + t.discoveredLocations()
+                + ",\"done\":" + t.itemsDone()
                 + ",\"note\":" + Json.quote(firstOf(t.note(), t.waiting(), t.caution()))
                 + ",\"again\":" + session.scans().crawls(t) + "}";
+    }
+
+    /** The crawl or the audit of the Proxy's traffic, or a scan that was started. */
+    private static String kind(ScanTask t) {
+        if (t.type() != ScanTask.Type.LIVE_PASSIVE) return "scan";
+        return t.title().startsWith("Live passive crawl") ? "crawl" : "audit";
     }
 
     private static String firstOf(String... texts) {
@@ -74,7 +90,7 @@ final class TasksApi {
     /** One task with its log, its sites and the addresses it audited. */
     String detail(ScanTask t) {
         String log = t.events().reversed().stream()
-                .map(e -> "{\"time\":" + e.at() + ",\"line\":" + Json.quote(e.line()) + "}").collect(Collectors.joining(","));
+                .map(e -> "{\"time\":" + e.at() + ",\"type\":" + (WRONG.matcher(e.line()).find() ? "\"Error\"" : "\"Info\"") + ",\"line\":" + Json.quote(e.line()) + "}").collect(Collectors.joining(","));
         String sites = t.sites().all().stream().map(TasksApi::site).collect(Collectors.joining(","));
         return "{\"task\":" + row(t) + ",\"startedAt\":" + t.startedAt() + ",\"caution\":" + Json.quote(t.cautionDetail())
                 + ",\"log\":[" + log + "],\"sites\":[" + sites + "]," + items(t) + "}";
@@ -94,15 +110,49 @@ final class TasksApi {
             if (i.service() == null || !i.foundBy(source(t))) continue;
             issues.merge(RuleProgress.key(i.service().url() + (i.path() == null ? "/" : i.path())), 1, Integer::sum);
         }
+        Map<String, Sent> sent = all.isEmpty() ? Map.of() : sent(t);
         String rows = all.stream().limit(MOST_ITEMS).map(address -> {
             RuleProgress.Count count = rules.count(address);
             boolean done = count != null && count.done();
             return "{\"url\":" + Json.quote(address)
                     + ",\"status\":" + Json.quote(done ? "Finished" : t.state() == ScanTask.State.FINISHED ? "Stopped" : t.state() == ScanTask.State.PAUSED ? "Paused" : "Scanning")
                     + ",\"run\":" + (count == null ? 0 : count.run()) + ",\"rules\":" + (count == null ? 0 : count.total())
-                    + ",\"issues\":" + issues.getOrDefault(address, 0) + "}";
+                    + ",\"issues\":" + issues.getOrDefault(address, 0)
+                    + sent.getOrDefault(address, NOTHING_SENT).json() + "}";
         }).collect(Collectors.joining(","));
         return "\"itemsTotal\":" + all.size() + ",\"items\":[" + rows + "]";
+    }
+
+    /** What the audit sent to one address: the first request, how many there were and how many failed, and when. */
+    private static final class Sent {
+        private LogEntry first;
+        private int requests, errors;
+        private Date end;
+
+        void add(LogEntry e) {
+            if (first == null) first = e;
+            requests++;
+            if (!e.error().isEmpty()) errors++;
+            end = e.time();
+        }
+
+        String json() {
+            return ",\"requests\":" + requests + ",\"errors\":" + errors
+                    + ",\"first\":" + (first == null ? "null" : first.number())
+                    + ",\"parameters\":" + (first == null || first.request() == null ? 0 : first.request().parameters().size())
+                    + ",\"start\":" + (first == null ? 0 : first.time().getTime()) + ",\"end\":" + (end == null ? 0 : end.getTime());
+        }
+    }
+
+    private static final Sent NOTHING_SENT = new Sent();
+
+    private Map<String, Sent> sent(ScanTask t) {
+        Predicate<LogEntry> own = trafficOf(t);
+        Map<String, Sent> sent = new HashMap<>();
+        for (LogEntry e : ctx.store().all()) {
+            if ("audit".equals(e.tool()) && own.test(e)) sent.computeIfAbsent(RuleProgress.key(e.service().url() + e.requestPath()), k -> new Sent()).add(e);
+        }
+        return sent;
     }
 
     private static String source(ScanTask t) { return "Scan " + t.number; }
@@ -142,6 +192,13 @@ final class TasksApi {
     private static void requireEngine() {
         String missing = missing();
         if (!missing.isEmpty()) throw new IllegalArgumentException(missing);
+    }
+
+    /** Scan these requests and nothing else, with attacks or only looking at the answers, and give the number of the task. */
+    int audit(List<LogEntry> requested, boolean active) {
+        // No crawl, so no browser is needed.
+        if (!ScanRunner.available()) throw new IllegalArgumentException(NO_ENGINE);
+        return session.scans().audit(requested.stream().map(e -> new ZapScanner.Item(e.service(), e.request().copy())).toList(), active).number;
     }
 
     /** Start the scan the page describes, and give the number of its task. */

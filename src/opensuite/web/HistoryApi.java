@@ -87,6 +87,14 @@ final class HistoryApi {
         return m == null ? new byte[0] : m.raw();
     }
 
+    /** The parameters of a request, in its order. */
+    static String parameters(LogEntry e) {
+        if (!e.hasRequest() || e.request() == null) return "[]";
+        return e.request().parameters().stream()
+                .map(p -> "{\"name\":" + Json.quote(p.name()) + ",\"type\":" + Json.quote(p.type().name()) + "}")
+                .collect(Collectors.joining(",", "[", "]"));
+    }
+
     /** What the Locator finds in all recorded traffic, for as long as it may look. */
     static String locate(SuiteContext ctx, Map<String, String> query) {
         LocatorSearch.Type type;
@@ -123,6 +131,8 @@ final class HistoryApi {
                 + ",\"edited\":" + e.edited()
                 + ",\"error\":" + Json.quote(e.error())
                 + ",\"note\":" + Json.quote(e.bodyNote())
+                + ",\"notes\":" + Json.quote(e.notes())
+                + ",\"highlight\":" + Json.quote(e.highlight())
                 + "}";
     }
 }

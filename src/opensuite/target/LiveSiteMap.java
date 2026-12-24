@@ -6,6 +6,7 @@ import opensuite.core.SuiteContext;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -88,12 +89,65 @@ public final class LiveSiteMap implements SuiteContext.SiteMapListener, AutoClos
             if (out.size() >= most) return;
             boolean inScope = n.entries().stream().anyMatch(ctx.scope()::isInScope);
             if (inScopeOnly && !inScope) continue;
-            long id = ids.computeIfAbsent(n, k -> { nodes.put(++lastId, k); return lastId; });
+            long id = idOf(n);
             boolean shown = open.contains(id) && !n.children.isEmpty();
             boolean requested = n.entries().stream().anyMatch(e -> !map.isLinked(e));
             out.add(new Row(id, depth, n.label, n.isHost, inScope, requested, !n.children.isEmpty(), shown));
             if (shown) add(n, depth + 1, open, inScopeOnly, most, out);
         }
+    }
+
+    private long idOf(SiteMap.Node n) { return ids.computeIfAbsent(n, k -> { nodes.put(++lastId, k); return lastId; }); }
+
+    /**
+     * The nodes to open, at most {@code most}, for all of a branch to be seen, or only as far as something was requested.
+     * Empty when the node is gone.
+     */
+    public Optional<List<Long>> branch(long id, boolean requestedOnly, int most) {
+        synchronized (map) {
+            SiteMap.Node node = nodes.get(id);
+            if (node == null) return Optional.empty();
+            List<Long> open = new ArrayList<>();
+            branch(node, requestedOnly, open);
+            // A folder comes after what is in it; the other way round, a cut leaves out the deepest.
+            return Optional.of(open.reversed().stream().limit(most).toList());
+        }
+    }
+
+    /** Whether the node or anything under it was requested. */
+    private boolean branch(SiteMap.Node n, boolean requestedOnly, List<Long> open) {
+        boolean under = false;
+        for (SiteMap.Node c : n.children.values()) under |= branch(c, requestedOnly, open);
+        if (!n.children.isEmpty() && (under || !requestedOnly)) open.add(idOf(n));
+        return under || n.entry != null && !map.isLinked(n.entry);
+    }
+
+    /** Take a node and all under it out of the map, for good. The history keeps its record. False when it is gone. */
+    public boolean delete(long id) {
+        Set<String> gone = new HashSet<>();
+        synchronized (map) {
+            SiteMap.Node node = nodes.get(id);
+            if (node == null) return false;
+            for (LogEntry e : node.entries()) gone.add(address(e));
+            map.remove(node);
+            forget(node);
+        }
+        // The map has the newest exchange of each address; an older one would bring it back when the project is opened again.
+        for (LogEntry e : ctx.store().all()) {
+            if (e.offSiteMap() || e.service() == null || !e.hasRequest() || !gone.contains(address(e))) continue;
+            e.setOffSiteMap(true);
+            ctx.store().updated(e);
+        }
+        onChange.run();
+        return true;
+    }
+
+    private static String address(LogEntry e) { return e.service().url() + " " + SiteMap.key(e); }
+
+    private void forget(SiteMap.Node n) {
+        Long id = ids.remove(n);
+        if (id != null) nodes.remove(id);
+        n.children.values().forEach(this::forget);
     }
 
     /** The addresses at or below a node; empty when it is gone. */

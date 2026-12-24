@@ -12,13 +12,15 @@ type Configuration = keyof typeof CONFIGURATIONS
 interface Props {
   /** What has to be installed first, or empty. */
   missing: string
+  /** The addresses it starts with, one to a line. */
+  addresses?: string
   onClose: () => void
   onStarted: (number: number) => void
 }
 
-export function NewScan({ missing, onClose, onStarted }: Props) {
+export function NewScan({ missing, addresses = '', onClose, onStarted }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
-  const [urls, setUrls] = useState('')
+  const [urls, setUrls] = useState(addresses)
   const [audit, setAudit] = useState(true)
   const [configuration, setConfiguration] = useState<Configuration>('Balanced')
   const [username, setUsername] = useState('')

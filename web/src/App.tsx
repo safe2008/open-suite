@@ -47,11 +47,16 @@ export function App() {
   const { data: repeater } = useLiveData(live, 'repeater', getRepeater, NO_TABS)
   const bar = useMemo(() => menus(go, theme, setTheme), [go, theme, setTheme])
 
+  const openTabs = async (numbers: number[]) => {
+    let last = 0
+    for (const number of numbers) last = await newRepeaterTab(number)
+    return last
+  }
   const showTab = async (opened: Promise<number>) => {
     setTab(await opened)
     go('Repeater')
   }
-  const repeat = (from?: number) => act(showTab(newRepeaterTab(from)))
+  const repeat = (...from: number[]) => act(showTab(from.length === 0 ? newRepeaterTab() : openTabs(from)))
 
   if (live.connection === 'signed-out') {
     return (
@@ -111,10 +116,10 @@ export function App() {
       )}
       <AgentRequests asked={agents.data.asked} />
       <Page shown={place.tool === 'Dashboard'}>
-        <DashboardPage live={live} onRepeat={repeat} />
+        <DashboardPage live={live} onRepeat={repeat} go={go} />
       </Page>
       <Page shown={view === 'HTTP history'}>
-        <HistoryPage live={live} status={status} onRepeat={repeat} />
+        <HistoryPage live={live} status={status} onRepeat={repeat} go={go} />
       </Page>
       <Page shown={view === 'Intercept'}>
         <InterceptPage intercept={intercept} problem={problem} />
@@ -129,7 +134,7 @@ export function App() {
         <ProxySettingsPage live={live} />
       </Page>
       <Page shown={view === 'Site map' || view === 'Scope'}>
-        <TargetPage live={live} scopeShown={view === 'Scope'} onRepeat={repeat} />
+        <TargetPage live={live} scopeShown={view === 'Scope'} onRepeat={repeat} go={go} />
       </Page>
       <Page shown={place.tool === 'Intruder'}>
         <IntruderPage live={live} />
@@ -162,7 +167,7 @@ export function App() {
         <ComparerPage />
       </Page>
       <Page shown={place.tool === 'Logger'}>
-        <HistoryPage live={live} status={status} everything onRepeat={repeat} />
+        <HistoryPage live={live} status={status} everything onRepeat={repeat} go={go} />
       </Page>
       <Page shown={place.tool === 'Organizer'}>
         <OrganizerPage live={live} onRepeat={(id) => act(showTab(repeatOrganizerItem(id)))} />

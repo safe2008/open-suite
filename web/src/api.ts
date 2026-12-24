@@ -22,7 +22,12 @@ export interface Entry {
   millis: number
   edited: boolean
   error: string
+  /** Said of its response. */
   note: string
+  /** Written by the user. */
+  notes: string
+  /** The name of a colour, or empty. */
+  highlight: string
 }
 
 export interface History {
@@ -118,6 +123,53 @@ async function message(response: Response): Promise<Message> {
     fullLength: Number(response.headers.get('X-Full-Length') ?? bytes.length),
     revision: Number(response.headers.get('X-Revision') ?? 0),
   }
+}
+
+/** What is done with chosen items of the history. */
+export type ItemAction = 'scope' | 'scan' | 'highlight' | 'notes' | 'sitemap' | 'delete'
+
+const itemsPath = (what: string, numbers: number[], query: Record<string, string> = {}) =>
+  `/api/history/items/${what}?${new URLSearchParams({ ...query, of: numbers.join() })}`
+
+export async function changeItems(what: ItemAction, numbers: number[], query: Record<string, string> = {}, body?: string): Promise<void> {
+  await ask(itemsPath(what, numbers, query), { method: 'POST', body })
+}
+
+export async function areInScope(numbers: number[]): Promise<boolean> {
+  return ((await (await get(itemsPath('scope', numbers))).json()) as { inScope: boolean }).inScope
+}
+
+export async function getItemsText(what: 'links' | 'curl', numbers: number[]): Promise<string> {
+  return textOf(await get(itemsPath(what, numbers)))
+}
+
+export const saveItems = (numbers: number[]): Promise<void> => download(itemsPath('saved', numbers), 'open-suite-items.xml')
+
+export async function clearHistory(): Promise<void> {
+  await ask('/api/history/clear', { method: 'POST' })
+}
+
+export interface Parameter {
+  name: string
+  type: string
+}
+
+export async function getParameters(number: number, signal?: AbortSignal): Promise<Parameter[]> {
+  return (await get(`/api/history/${number}/parameters`, signal)).json()
+}
+
+async function textOf(response: Response): Promise<string> {
+  return ((await response.json()) as { text: string }).text
+}
+
+/** Save a file of the server's. A plain link to it could not send the key. */
+async function download(path: string, name: string): Promise<void> {
+  const url = URL.createObjectURL(await (await get(path)).blob())
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 60_000)
 }
 
 export async function getIntercept(signal?: AbortSignal): Promise<Intercept> {
@@ -225,8 +277,15 @@ export interface Issue {
   severity: string
   confidence: string
   host: string
+  /** The host with its scheme and port. */
+  site: string
   path: string
   time: number
+  /** The task that found it. */
+  source: string
+  /** Where in the request it is. */
+  param: string
+  comment: string
 }
 
 export interface Issues {
@@ -323,6 +382,27 @@ export async function setInScope(id: number, inScope: boolean): Promise<void> {
   await ask(`/api/sitemap/${id}/scope?in=${inScope ? '1' : '0'}`, { method: 'POST' })
 }
 
+/** The nodes to open to see all of a branch, or only what was requested in it. */
+export async function getBranch(id: number, requestedOnly: boolean): Promise<number[]> {
+  return ((await (await get(`/api/sitemap/${id}/branch?requested=${requestedOnly ? '1' : '0'}`)).json()) as { ids: number[] }).ids
+}
+
+export async function getSiteText(id: number, what: 'urls' | 'links'): Promise<string> {
+  return textOf(await get(`/api/sitemap/${id}/${what}`))
+}
+
+export const saveSite = (id: number, name: string): Promise<void> => download(`/api/sitemap/${id}/saved`, `open-suite-items-${name}.xml`)
+export const reportSite = (id: number, name: string): Promise<void> => download(`/api/sitemap/${id}/report`, `open-suite-report-${name}.html`)
+
+export async function changeSite(id: number, what: 'delete' | 'delete-issues'): Promise<void> {
+  await ask(`/api/sitemap/${id}/${what}`, { method: 'POST' })
+}
+
+/** Audit what was requested, with attacks or only looking at the answers. */
+export async function scanSite(id: number, active: boolean): Promise<void> {
+  await ask(`/api/sitemap/${id}/scan?active=${active ? '1' : '0'}`, { method: 'POST' })
+}
+
 export async function getScope(signal?: AbortSignal): Promise<Scope> {
   return (await get('/api/scope', signal)).json()
 }
@@ -388,7 +468,8 @@ export interface Task {
   title: string
   configuration: string
   scope: string
-  live: boolean
+  /** The crawl or the audit of the Proxy's traffic, or a scan. */
+  kind: 'crawl' | 'audit' | 'scan'
   state: 'Running' | 'Paused' | 'Finished'
   /** From 0 to 1, or less than 0 when it cannot be told. */
   progress: number
@@ -398,6 +479,8 @@ export interface Task {
   info: number
   requests: number
   locations: number
+  /** Responses the crawl has looked at. */
+  done: number
   note: string
   /** Whether the same scan can be started again. */
   again: boolean
@@ -415,6 +498,14 @@ export interface ScanItem {
   run: number
   rules: number
   issues: number
+  requests: number
+  errors: number
+  parameters: number
+  /** The number of the first request the audit sent to it, or null. */
+  first: number | null
+  /** 0 when nothing was sent. */
+  start: number
+  end: number
 }
 
 export interface TaskDetail {
@@ -422,7 +513,7 @@ export interface TaskDetail {
   startedAt: number
   caution: string
   /** The newest first. */
-  log: { time: number; line: string }[]
+  log: { time: number; type: 'Info' | 'Error'; line: string }[]
   sites: { site: string; status: string; locations: number; note: string }[]
   itemsTotal: number
   items: ScanItem[]
@@ -448,8 +539,8 @@ export async function getTaskIssues(number: number, signal?: AbortSignal): Promi
   return (await get(`/api/tasks/${number}/issues`, signal)).json()
 }
 
-export async function getTaskHistory(number: number, signal?: AbortSignal): Promise<History> {
-  return (await get(`/api/tasks/${number}/history`, signal)).json()
+export async function getTaskHistory(number: number, q: string, signal?: AbortSignal): Promise<History> {
+  return (await get(`/api/tasks/${number}/history?${new URLSearchParams({ q })}`, signal)).json()
 }
 
 export async function changeTask(number: number, what: 'pause' | 'resume' | 'again' | 'remove'): Promise<void> {

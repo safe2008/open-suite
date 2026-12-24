@@ -53,6 +53,10 @@ final class SuiteApi {
                     .append(",\"severity\":").append(Json.quote(issue.severityLabel()))
                     .append(",\"confidence\":").append(Json.quote(issue.confidence().label()))
                     .append(",\"host\":").append(Json.quote(issue.host()))
+                    .append(",\"site\":").append(Json.quote(issue.service() == null ? "" : issue.service().url()))
+                    .append(",\"source\":").append(Json.quote(issue.source()))
+                    .append(",\"param\":").append(Json.quote(issue.param() == null ? "" : issue.param()))
+                    .append(",\"comment\":").append(Json.quote(issue.comment()))
                     .append(",\"path\":").append(Json.quote(issue.path() == null ? "" : issue.path()))
                     .append(",\"time\":").append(issue.time()).append('}');
         }

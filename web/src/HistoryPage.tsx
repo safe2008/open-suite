@@ -1,8 +1,13 @@
 import { useCallback, useState } from 'react'
-import { getEntry, getHistory, type Entry, type Filter, type History, type Status } from './api'
+import { areInScope, changeItems, getEntry, getHistory, type Entry, type Filter, type History, type Status } from './api'
+import type { Point } from './ContextMenu'
 import { Exchange } from './Exchange'
+import { historyMenu } from './historyMenu'
 import { HistoryTable } from './HistoryTable'
 import { useLiveData, type Live } from './live'
+import { NotesDialog } from './NotesDialog'
+import type { Go } from './tools'
+import { useMenu } from './useMenu'
 
 const PAGE = 200
 const MOST = 2000
@@ -16,20 +21,41 @@ interface Props {
   status: Status | null
   /** Every tool's traffic, as the Logger has it, and not the proxy's alone. */
   everything?: boolean
-  /** Open a Repeater tab on an item. */
-  onRepeat: (number: number) => void
+  /** Open a Repeater tab on each item. */
+  onRepeat: (...numbers: number[]) => void
+  go: Go
 }
 
-export function HistoryPage({ live, status, everything = false, onRepeat }: Props) {
+export function HistoryPage({ live, status, everything = false, onRepeat, go }: Props) {
   const [filter, setFilter] = useState<Filter>({ tool: everything ? '' : 'proxy', q: '', method: '', status: '' })
   const [limit, setLimit] = useState(PAGE)
   const [selected, setSelected] = useState<number | null>(null)
+  const [marked, setMarked] = useState<ReadonlySet<number>>(new Set())
+  const [noting, setNoting] = useState<Entry[] | null>(null)
+  const [tools, menu] = useMenu(go)
   const load = useCallback((signal: AbortSignal) => getHistory(filter, limit, signal), [filter, limit])
   const { data: history, problem } = useLiveData(live, 'history', load, EMPTY)
   // Asked for by itself, so that it stays while newer traffic pushes it out of the list.
   const loadChosen = useCallback(async (signal: AbortSignal) => (selected === null ? null : getEntry(selected, signal)), [selected])
   const { data: chosen } = useLiveData<Entry | null>(live, 'history', loadChosen, null)
   const entry = history.entries.find((e) => e.number === selected) ?? (chosen?.number === selected ? chosen : null)
+
+  const mark = (all: ReadonlySet<number>, one: number | null) => {
+    setMarked(all)
+    setSelected(one)
+  }
+  const openMenu = async (all: ReadonlySet<number>, at: Point) => {
+    // Only what is in the list, so that nothing out of sight is deleted or sent.
+    const entries = history.entries.filter((e) => all.has(e.number))
+    if (entries.length === 0) return
+    const inScope = entries.length === 1 && (await areInScope([entries[0].number]))
+    const more = entries.length > 1 ? ` and ${(entries.length - 1).toLocaleString()} more` : ''
+    tools.open({
+      heading: entries[0].host + entries[0].path + more,
+      groups: historyMenu({ entries, inScope, proxy: !everything, tools, go, onRepeat, onNotes: setNoting }),
+      at,
+    })
+  }
 
   const narrow = (part: Partial<Filter>) => {
     setFilter((now) => ({ ...now, ...part }))
@@ -73,11 +99,20 @@ export function HistoryPage({ live, status, everything = false, onRepeat }: Prop
         </span>
       </form>
       {problem && <p className="note">{problem}</p>}
+      {menu}
+      {noting && (
+        <NotesDialog
+          count={noting.length}
+          start={noting.length === 1 ? noting[0].notes : ''}
+          onSave={(notes) => tools.act(changeItems('notes', noting.map((e) => e.number), {}, notes))}
+          onClose={() => setNoting(null)}
+        />
+      )}
       {status && !status.recording && <p className="note">This project's Proxy settings keep traffic out of the history.</p>}
 
       <main className={entry ? 'split' : ''}>
         <div className="list">
-          <HistoryTable entries={history.entries} tools={everything} selected={selected} onSelect={setSelected} />
+          <HistoryTable entries={history.entries} tools={everything} selected={selected} onSelect={setSelected} marked={marked} onMark={mark} onMenu={(all, at) => void openMenu(all, at).catch((e: Error) => tools.act(Promise.reject(e)))} />
           {history.total === 0 && live.connection === 'live' && (everything ? <p className="empty">Nothing was sent yet.</p> : <Start status={status} />)}
           {history.total > 0 && history.matched === 0 && <p className="empty">Nothing matches this filter.</p>}
           {history.matched > history.entries.length && limit < MOST && (

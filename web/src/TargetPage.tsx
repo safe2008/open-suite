@@ -1,10 +1,16 @@
-import { useCallback, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useCallback, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from 'react'
 import {
   changeScope,
+  changeSite,
+  getBranch,
   getScope,
   getSiteIssues,
   getSiteItems,
+  getSiteText,
   getSiteTree,
+  reportSite,
+  saveSite,
+  scanSite,
   setInScope,
   type Issues,
   type Scope,
@@ -13,11 +19,16 @@ import {
   type SiteNode,
   type SiteTree,
 } from './api'
+import type { Point } from './ContextMenu'
 import { Exchange } from './Exchange'
 import { HistoryTable } from './HistoryTable'
 import { IssueList } from './IssueList'
 import { useAction, useLiveData, type Live } from './live'
+import type { Item } from './MenuBar'
+import { DOCS, later } from './menus'
 import { Page } from './Page'
+import type { Go } from './tools'
+import { useMenu } from './useMenu'
 
 const NO_TREE: SiteTree = { cut: false, rows: [] }
 const NO_ITEMS: SiteItems = { total: 0, items: [] }
@@ -29,13 +40,14 @@ interface Props {
   scopeShown: boolean
   /** Open a Repeater tab on an item. */
   onRepeat: (number: number) => void
+  go: Go
 }
 
-export function TargetPage({ live, scopeShown, onRepeat }: Props) {
+export function TargetPage({ live, scopeShown, onRepeat, go }: Props) {
   return (
     <>
       <Page shown={!scopeShown}>
-        <SiteMap live={live} onRepeat={onRepeat} />
+        <SiteMap live={live} onRepeat={onRepeat} go={go} />
       </Page>
       <Page shown={scopeShown}>
         <ScopePage live={live} />
@@ -44,11 +56,24 @@ export function TargetPage({ live, scopeShown, onRepeat }: Props) {
   )
 }
 
-function SiteMap({ live, onRepeat }: { live: Live; onRepeat: (number: number) => void }) {
+/** The address of a line of the tree: its host and the folders it is in. */
+function addressOf(rows: SiteNode[], row: SiteNode): string {
+  let address = row.label
+  let { depth } = row
+  for (let i = rows.indexOf(row) - 1; i >= 0 && depth > 0; i--) {
+    if (rows[i].depth !== depth - 1) continue
+    address = rows[i].label + (address.startsWith('?') ? '' : '/') + address
+    depth--
+  }
+  return row.host ? `${address}/` : address
+}
+
+function SiteMap({ live, onRepeat, go }: { live: Live; onRepeat: (number: number) => void; go: Go }) {
   const [open, setOpen] = useState<ReadonlySet<number>>(new Set())
   const [inScope, setInScopeOnly] = useState(false)
   const [chosen, setChosen] = useState<number | null>(null)
   const [failure, act] = useAction()
+  const [tools, menu] = useMenu(go)
   const load = useCallback((signal: AbortSignal) => getSiteTree(open, inScope, signal), [open, inScope])
   const { data: tree, problem } = useLiveData(live, 'sitemap', load, NO_TREE)
   const node = tree.rows.find((r) => r.id === chosen)
@@ -72,6 +97,62 @@ function SiteMap({ live, onRepeat }: { live: Live; onRepeat: (number: number) =>
     e.preventDefault()
   }
 
+  const expand = async (id: number, requestedOnly: boolean) => {
+    const more = await getBranch(id, requestedOnly)
+    setOpen((now) => new Set([...now, ...more]))
+  }
+
+  /** The desktop's menu of a host or a branch. */
+  const menuOf = (row: SiteNode, address: string): Item[][] => {
+    const { id } = row
+    const word = row.host ? 'host' : row.hasChildren ? 'branch' : 'item'
+    const name = new URL(address).hostname
+    const why = row.requested ? undefined : 'Nothing here has been requested yet'
+    const audit = async (active: boolean) => {
+      await scanSite(id, active)
+      go('Dashboard')
+    }
+    return [
+      [{ label: row.inScope ? 'Remove from scope' : 'Add to scope', run: () => tools.act(setInScope(id, !row.inScope)) }],
+      [
+        { label: 'Expand branch', why: row.hasChildren ? undefined : 'There is nothing under it', run: () => tools.act(expand(id, false)) },
+        { label: 'Expand requested items', why: row.hasChildren ? why : 'There is nothing under it', run: () => tools.act(expand(id, true)) },
+      ],
+      [
+        { label: 'Report issues', run: () => tools.act(reportSite(id, name)) },
+        { label: 'Delete issues', sure: `Delete the issues of this ${word} for good?`, run: () => tools.act(changeSite(id, 'delete-issues'), 'The issues were deleted.') },
+      ],
+      [
+        { label: 'Scan', run: () => tools.scan([address]) },
+        { label: `Passively scan this ${word}`, why, run: () => tools.act(audit(false)) },
+        { label: `Actively scan this ${word}`, why, sure: `Send attacks to this ${word}?`, run: () => tools.act(audit(true)) },
+      ],
+      later('Engagement tools'),
+      [
+        { label: `Delete ${word}`, sure: `Take this ${word} out of the map?`, run: () => tools.act(changeSite(id, 'delete'), `The ${word} was deleted. The history keeps its requests.`) },
+        { label: `Copy URLs in this ${word}`, run: () => tools.copy(getSiteText(id, 'urls'), 'addresses') },
+        { label: `Copy links in this ${word}`, why, run: () => tools.copy(getSiteText(id, 'links'), 'links') },
+        { label: 'Save items', why, run: () => tools.act(saveSite(id, name)) },
+      ],
+      later('Compare site maps'),
+      [...later('View'), { label: 'Show new site map window', href: '#target/site-map' }],
+      [{ label: 'Site map documentation', href: DOCS }],
+    ]
+  }
+
+  const onContextMenu = (e: MouseEvent) => {
+    const line = (e.target as Element).closest<HTMLElement>('[role=treeitem]')
+    // From the keyboard it comes from the tree, and is of the chosen line.
+    const row = line ? tree.rows.find((r) => r.id === Number(line.dataset.id)) : node
+    if (!row) return
+    e.preventDefault()
+    setChosen(row.id)
+    const box = (line ?? e.currentTarget.querySelector('[aria-selected=true]'))?.getBoundingClientRect()
+    const at: Point = line || !box ? { x: e.clientX, y: e.clientY } : { x: box.left + 40, y: box.bottom }
+    const address = addressOf(tree.rows, row)
+    tools.open({ heading: address, groups: menuOf(row, address), at })
+  }
+
   return (
     <>
       <div className="bar">
@@ -89,13 +170,15 @@ function SiteMap({ live, onRepeat }: { live: Live; onRepeat: (number: number) =>
           {failure || problem}
         </p>
       )}
+      {menu}
       <main className="site-map">
         <div className="list">
-          <ul className="tree" role="tree" aria-label="Site map" tabIndex={0} onKeyDown={onKeyDown}>
+          <ul className="tree" role="tree" aria-label="Site map" tabIndex={0} onKeyDown={onKeyDown} onContextMenu={onContextMenu}>
             {tree.rows.map((row) => (
               <li
                 key={row.id}
                 role="treeitem"
+                data-id={row.id}
                 aria-level={row.depth + 1}
                 aria-selected={row.id === chosen}
                 aria-expanded={row.hasChildren ? row.open : undefined}

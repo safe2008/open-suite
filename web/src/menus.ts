@@ -6,7 +6,7 @@ export const PROJECT = 'https://github.com/open-web-security/open-suite'
 export const DOCS = 'https://open-web-security.github.io/open-suite/docs/'
 
 /** Items that are in the desktop's menus and not in the Web App yet. */
-const later = (...labels: string[]): Item[] => labels.map((label) => ({ label }))
+export const later = (...labels: string[]): Item[] => labels.map((label) => ({ label }))
 
 /** The desktop's menus, without what only a desktop application can do. */
 export function menus(go: Go, theme: Theme, setTheme: (theme: Theme) => void): Menu[] {

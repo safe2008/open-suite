@@ -1,5 +1,6 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import type { Message } from './api'
+import { Copy } from './Copy'
 
 interface Props {
   title: string
@@ -8,11 +9,13 @@ interface Props {
   /** What is said when there are no bytes. */
   empty: string
   note?: string
+  /** Whether there is a button that copies the message, all of it even when only its beginning is shown. */
+  copy?: boolean
   /** What goes beside the title. */
   children?: ReactNode
 }
 
-export function MessageView({ title, load, empty, note, children }: Props) {
+export function MessageView({ title, load, empty, note, copy, children }: Props) {
   const [message, setMessage] = useState<Message | null>(null)
   const [problem, setProblem] = useState('')
   const [full, setFull] = useState(false)
@@ -30,18 +33,23 @@ export function MessageView({ title, load, empty, note, children }: Props) {
     return () => abort.abort()
   }, [load, full])
 
+  const loadAll = useCallback(async () => shown((await load(true, new AbortController().signal)).bytes), [load])
+  const text = message ? shown(message.bytes) : ''
+  const cut = message !== null && message.bytes.length < message.fullLength
+
   return (
     <section className="message" aria-label={title}>
       <div className="title">
         <h2>{title}</h2>
         <span className="grow" />
+        {copy && text && <Copy text={cut ? loadAll : text} />}
         {children}
       </div>
       {note && <p className="note">{note}</p>}
       {problem && <p className="note">{problem}</p>}
       {message && message.bytes.length === 0 && <p className="note">{empty}</p>}
-      {message && message.bytes.length > 0 && <pre tabIndex={0}>{shown(message.bytes)}</pre>}
-      {message && message.bytes.length < message.fullLength && (
+      {text && <pre tabIndex={0}>{text}</pre>}
+      {cut && (
         <button type="button" onClick={() => setFull(true)}>
           Show all {message.fullLength.toLocaleString()} bytes
         </button>
