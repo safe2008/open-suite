@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import http from 'node:http'
 import { createHash } from 'node:crypto'
 import net, { type AddressInfo } from 'node:net'
@@ -11,6 +11,8 @@ import path from 'node:path'
 // tests' classes are there for the settings kept in memory, so a run never touches the user's own.
 const root = path.resolve(import.meta.dirname, '../..')
 const home = mkdtempSync(path.join(tmpdir(), 'open-suite-e2e-'))
+/** Whether ./fetch-zap.sh and ./fetch-browser.sh have run here. */
+const canScan = ['engine', 'browser/chromedriver'].every((needed) => existsSync(path.join(root, needed)))
 /** Each test's own, which it opens again when it starts the app a second time. */
 let project = ''
 
@@ -362,8 +364,7 @@ test('the Dashboard has the two live tasks, and says what a scan needs', async (
   for (const name of ['Audit items', /^Issues/, 'Logger', 'Audit log', 'Summary']) await details.getByRole('button', { name }).click()
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-dashboard.png') })
 
-  // There is no engine beside these tests.
-  await expect(page.getByRole('alert')).toContainText('./fetch-zap.sh')
+  if (!canScan) await expect(page.getByRole('alert')).toContainText(/\.\/fetch-(zap|browser)\.sh/)
   await page.getByRole('button', { name: 'New scan' }).click()
   const dialog = page.getByRole('dialog', { name: 'New scan' })
   await dialog.getByLabel(/Addresses to scan/).fill('shop.test')
@@ -664,4 +665,44 @@ test('an agent is connected, asks, and is answered', async ({ page }) => {
   await expect(page.getByText('Let AI tools on this computer')).toBeVisible()
   await tool(page, 'Extensions').click()
   await expect(page.getByRole('region', { name: 'Extensions' })).toContainText('No extensions were added.')
+})
+
+test('a scan started from the page crawls with a browser and finds what is wrong', async ({ page }) => {
+  test.skip(!canScan, 'needs ./fetch-zap.sh and ./fetch-browser.sh')
+  test.setTimeout(480_000)
+  page.setDefaultTimeout(15_000)
+  const asked = new Set<string>()
+  // The link is only there once a browser has run the script, and what it leads to repeats what it is given.
+  const target = http.createServer((req, res) => {
+    const { pathname, searchParams } = new URL(req.url!, 'http://target')
+    asked.add(pathname)
+    res.setHeader('Content-Type', 'text/html')
+    if (pathname === '/') res.end(`<html><body><script>const a = document.createElement('a'); a.href = '/sea' + 'rch?q=hi'; a.textContent = 'Search'; document.body.append(a)</script></body></html>`)
+    else if (pathname === '/search') res.end(`<html><body>You searched for ${searchParams.get('q')}</body></html>`)
+    else res.writeHead(404).end('nothing here')
+  })
+  await new Promise<void>((ready) => target.listen(0, '127.0.0.1', ready))
+  try {
+    const { link } = await start()
+    await page.goto(link)
+    // Nothing outside this computer has a part in it.
+    await page.getByRole('button', { name: 'Settings', exact: true }).click()
+    await page.getByRole('region', { name: 'Collaborator' }).getByRole('combobox').selectOption({ label: "Don't use Collaborator" })
+    await tool(page, 'Dashboard').click()
+    await page.getByRole('button', { name: 'New scan' }).click()
+    const dialog = page.getByRole('dialog', { name: 'New scan' })
+    await dialog.getByLabel(/Addresses to scan/).fill(`http://127.0.0.1:${(target.address() as AddressInfo).port}/`)
+    await dialog.getByLabel('Configuration').selectOption('Lightweight')
+    await dialog.getByRole('button', { name: 'Start scan' }).click()
+    await expect(dialog).toHaveCount(0)
+    const card = page.getByRole('region', { name: 'Tasks' }).getByRole('listitem').filter({ hasText: 'Crawl and audit' })
+    await expect(card).toContainText('Finished', { timeout: 420_000 })
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-scanned.png') })
+    expect([...asked]).toContain('/search')
+    await page.getByRole('button', { name: 'All issues' }).click()
+    await expect(page.getByRole('region', { name: 'All issues' })).toContainText('Cross Site Scripting (Reflected)')
+  } finally {
+    target.closeAllConnections()
+    target.close()
+  }
 })
