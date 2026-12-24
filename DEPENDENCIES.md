@@ -28,6 +28,10 @@ sha256 of every artifact the fetch scripts download. The fetch scripts
 install exactly those bytes and refuse a download whose hash does not match,
 so a build is reproducible rather than pulling whatever is latest that day.
 
+The Web App's pages are the exception: React (MIT), the only library packed into them, and
+the tools that build and test them are pinned with their hashes in `web/package-lock.json`,
+which `npm ci` installs exactly.
+
 ## Release-cycle workflow
 
 1. Run the update check:

@@ -29,6 +29,15 @@ mkdir -p build/opensuite/intruder/lists
 cp src/opensuite/intruder/lists/*.txt build/opensuite/intruder/lists/
 mkdir -p build/opensuite/proxy/addons
 cp -r src/opensuite/proxy/addons/. build/opensuite/proxy/addons/
+# The Web App's pages. Only building them needs Node; without it the desktop is built as always.
+if command -v npm >/dev/null 2>&1; then
+    echo "Building the Web App's pages..."
+    (cd web && { [ -d node_modules ] || npm ci --no-audit --no-fund; } && npm run --silent build)
+    mkdir -p build/opensuite/web/static
+    cp -r web/dist/. build/opensuite/web/static/
+else
+    echo "Node was not found, so the Web App is left out of this build." >&2
+fi
 echo "Unpacking BouncyCastle into the jar..."
 cd build
 for j in ../lib/*.jar; do jar xf "$j"; done

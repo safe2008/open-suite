@@ -80,6 +80,8 @@ The source lives under `src/opensuite/`:
 - `ui` - the main window, menus, shared Swing helpers, HiDPI scaling, bootstrap.
 - `proxy` - the intercepting proxy, the per-host certificate authority, and the
   embedded browser launcher.
+- `web` - the Web App's server: a session with no window, sign-in and the internal
+  API. Its pages are in `web/` at the top of the repository (React and TypeScript).
 - one package per tool: `target`, `proxy`, `scanner`, `intruder`, `repeater`,
   `collaborator`, `sequencer`, `decoder`, `comparer`, `logger`, `dashboard`.
 

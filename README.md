@@ -134,6 +134,19 @@ use when it is there.
 pinned version and checksum is in `tools/versions`, and [MAINTAINING.md](MAINTAINING.md)
 describes how releases are built.
 
+### The Web App (in development)
+
+The Web App is Open Suite in your own browser, on your own computer, with no window of its own. So far it runs the
+proxy, shows its HTTP history live and keeps it in a project file; the other tools are in the desktop application.
+Building its pages needs [Node](https://nodejs.org) 22.12 or newer.
+
+```
+./run-web.sh work.osuite     # open or make a project; ./run-web.sh --help lists the options
+```
+
+It prints a link that signs your browser in once. A project is open in one Open Suite at a time, the desktop
+application or the Web App. After `./test.sh` and `./build.sh`, `npm run e2e` in `web/` tests it in Chrome.
+
 ## Contributing
 
 Pull requests are welcome: start with [CONTRIBUTING.md](CONTRIBUTING.md). Features that are
