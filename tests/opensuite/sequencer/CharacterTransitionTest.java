@@ -18,7 +18,7 @@ public final class CharacterTransitionTest {
 
     private static double[] transitions(List<String> tokens, int maxLen) {
         try {
-            Method m = SequencerTool.class.getDeclaredMethod("transitionEntropies", List.class, int.class);
+            Method m = TokenAnalysis.class.getDeclaredMethod("transitionEntropies", List.class, int.class);
             m.setAccessible(true);
             return (double[]) m.invoke(null, tokens, maxLen);
         } catch (Exception e) {
