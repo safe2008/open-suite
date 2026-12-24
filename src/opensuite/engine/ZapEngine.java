@@ -194,8 +194,21 @@ public final class ZapEngine {
         l.add(extractDir().toString());       // a previously-extracted bundled engine
         String cwd = System.getProperty("user.dir", ".");
         l.add(cwd + "/engine");               // a dev build's fetched engine (fetch-zap.sh)
+        Path beside = besideJar();            // the same, when started from another folder
+        if (beside != null) l.add(beside.toString());
         l.add("/usr/share/zaproxy");          // a system install, as a fallback
         return l;
+    }
+
+    /** {@code engine/} in the folder whose {@code dist/} holds the running jar, or null when no jar is running. */
+    private static Path besideJar() {
+        try {
+            Path jar = Path.of(ZapEngine.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+            Path product = Files.isRegularFile(jar) ? jar.getParent().getParent() : null;
+            return product == null ? null : product.resolve("engine");
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private static Path extractDir() {
