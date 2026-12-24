@@ -53,12 +53,13 @@ async function stop() {
   await gone
 }
 
-function visit(proxyPort: number, target: string): Promise<void> {
+function visit(proxyPort: number, target: string): Promise<string> {
   const { port } = site.address() as AddressInfo
   return new Promise((done, fail) => {
     http
       .get({ host: '127.0.0.1', port: proxyPort, path: `http://127.0.0.1:${port}${target}`, agent: false }, (res) => {
-        res.resume().on('end', done)
+        let body = ''
+        res.on('data', (d) => (body += d)).on('end', () => done(body))
       })
       .on('error', fail)
   })
@@ -75,8 +76,9 @@ test.beforeAll(async () => {
   await new Promise((done) => site.once('listening', done))
 })
 
-test.afterAll(async () => {
-  await stop()
+test.afterEach(stop)
+
+test.afterAll(() => {
   site.close()
   rmSync(home, { recursive: true, force: true })
 })
@@ -111,10 +113,46 @@ test('traffic through the proxy shows up live, can be read, and is there after a
   await expect(rows).toHaveCount(1)
   await expect(rows.first()).toContainText('/hello')
   expect(refused).toEqual([])
-  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT })
 
   await stop()
   const second = await start()
   await page.goto(second.link)
   await expect(rows).toHaveCount(2)
+})
+
+test('a request is held, edited in one tab and gone from the other', async ({ page, context }) => {
+  const { link, proxyPort } = await start()
+  await page.goto(link)
+  await page.getByRole('button', { name: 'Intercept' }).click()
+  await page.getByRole('button', { name: 'Intercept is off' }).click()
+  await expect(page.getByRole('button', { name: 'Intercept is on' })).toBeVisible()
+  const other = await context.newPage()
+  await other.goto(new URL('/', link).href)
+  await other.getByRole('button', { name: 'Intercept (on)' }).click()
+
+  const answer = visit(proxyPort, '/secret')
+  const second = visit(proxyPort, '/second')
+  const held = page.getByRole('list', { name: 'Held messages' }).getByRole('listitem')
+  await expect(held).toHaveCount(2)
+  await expect(other.getByRole('list', { name: 'Held messages' }).getByRole('listitem')).toHaveCount(2)
+
+  await held.filter({ hasText: '/secret' }).getByRole('button').click()
+  const message = page.getByLabel('Message', { exact: true })
+  await expect(message).toHaveValue(/^GET \/secret HTTP\/1\.1\nHost: /)
+  await message.fill((await message.inputValue()).replace('/secret', '/changed'))
+  // A draft outlives a look at another message and at another page.
+  await held.filter({ hasText: '/second' }).getByRole('button').click()
+  await page.getByRole('button', { name: 'History' }).click()
+  await page.getByRole('button', { name: /^Intercept\s*2$/ }).click()
+  await held.filter({ hasText: '/secret' }).getByRole('button').click()
+  await expect(message).toHaveValue(/^GET \/changed /)
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT })
+  await page.getByRole('button', { name: 'Forward edited' }).click()
+
+  expect(await answer).toContain('page /changed')
+  await expect(held).toHaveCount(1)
+  await expect(other.getByRole('list', { name: 'Held messages' }).getByRole('listitem')).toHaveCount(1)
+  await other.getByRole('button', { name: 'Forward all' }).click()
+  expect(await second).toContain('page /second')
+  await expect(page.getByText('Waiting for a request.')).toBeVisible()
 })

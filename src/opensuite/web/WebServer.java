@@ -34,7 +34,14 @@ import java.util.regex.Pattern;
  * GET /api/history?q=&amp;method=&amp;status=&amp;limit=   the newest matching rows of the proxy's history
  * GET /api/history/{number}            one row
  * GET /api/history/{number}/request    its bytes, and /response; the first megabyte unless full=1
- * GET /api/events                      Server-Sent Events: "history" whenever the history changed
+ * GET /api/intercept                   whether messages are held, and those that are, oldest first
+ * GET /api/intercept/{id}              the bytes of a held message; the first megabyte unless full=1
+ * POST /api/intercept?enabled=&amp;responses=   hold requests, and responses too
+ * POST /api/intercept/{id}/forward     let it go on; edited=1 sends the body of this request in its place, and
+ *                                      holdResponse=1 holds the answer to it
+ * POST /api/intercept/{id}/drop        end it here
+ * POST /api/intercept/all/forward      every held message, and /drop
+ * GET /api/events                      Server-Sent Events: "history" or "intercept" whenever that changed
  * GET /api/ca.cer                      the proxy's CA certificate
  * </pre>
  */
@@ -44,12 +51,16 @@ public final class WebServer implements AutoCloseable {
     private static final String PAGES = "/opensuite/web/static";
     private static final Pattern PAGE = Pattern.compile("/(index\\.html|favicon\\.svg|assets/[A-Za-z0-9_.-]+)");
     private static final Pattern ENTRY = Pattern.compile("/api/history/(\\d{1,9})(?:/(request|response))?");
+    private static final Pattern HELD = Pattern.compile("/api/intercept/(\\d{1,18})");
+    private static final Pattern RELEASE = Pattern.compile("/api/intercept/(\\d{1,18}|all)/(forward|drop)");
     private static final Map<String, String> TYPES = Map.of(
             "html", "text/html; charset=utf-8", "js", "text/javascript; charset=utf-8",
             "css", "text/css; charset=utf-8", "svg", "image/svg+xml");
     private static final String JSON = "application/json; charset=utf-8", TEXT = "text/plain; charset=utf-8";
 
     static final int SHOWN_BYTES = 1024 * 1024;
+    /** The largest edited message taken. */
+    private static final int MOST_EDITED_BYTES = 64 * 1024 * 1024;
     private static final int MOST_STREAMS = 32;
     private static final long KEEP_ALIVE_MILLIS = 15_000, LEAST_GAP_MILLIS = 250;
 
@@ -74,6 +85,7 @@ public final class WebServer implements AutoCloseable {
         this.server = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 0);
         this.access = new Access(server.getAddress().getPort());
         session.context().store().addListener(changes);
+        session.interceptor().onChange(changes::interceptChanged);
         server.setExecutor(threads);
         server.createContext("/", this::handle);
         server.start();
@@ -118,11 +130,58 @@ public final class WebServer implements AutoCloseable {
     private void route(HttpExchange ex) throws IOException {
         String method = ex.getRequestMethod(), path = ex.getRequestURI().getPath();
         if (!access.fromHere(method, ex.getRequestHeaders())) { error(ex, 403, "This request did not come from the Web App."); return; }
-        if (!method.equals("GET")) { error(ex, 405, "Only GET is answered here."); return; }
-        if (path.equals("/login")) { signIn(ex); return; }
+        boolean get = method.equals("GET");
+        if (!get && !method.equals("POST")) { error(ex, 405, "Only GET and POST are answered here."); return; }
+        if (get && path.equals("/login")) { signIn(ex); return; }
         if (!access.signedIn(ex.getRequestHeaders())) {
             if (path.startsWith("/api/")) error(ex, 401, "Not signed in.");
             else send(ex, 401, TEXT, bytes("Not signed in. Open the link Open Suite printed in the terminal.\n"));
+            return;
+        }
+        if (get) read(ex, path);
+        else change(ex, path);
+    }
+
+    private void change(HttpExchange ex, String path) throws IOException {
+        Map<String, String> query = query(ex);
+        Interceptor interceptor = session.interceptor();
+        Matcher release = RELEASE.matcher(path);
+        if (path.equals("/api/intercept")) {
+            if (query.containsKey("responses")) interceptor.holdResponses(flag(query, "responses"));
+            if (query.containsKey("enabled")) interceptor.hold(flag(query, "enabled"));
+        } else if (release.matches()) {
+            boolean forward = release.group(2).equals("forward");
+            if (release.group(1).equals("all")) interceptor.releaseAll(forward);
+            else {
+                long id = Long.parseLong(release.group(1));
+                byte[] edited = null;
+                if (forward && flag(query, "edited")) {
+                    edited = ex.getRequestBody().readNBytes(MOST_EDITED_BYTES + 1);
+                    if (edited.length > MOST_EDITED_BYTES) { error(ex, 413, "The edited message is too large."); return; }
+                    if (edited.length == 0) throw new IllegalArgumentException("The edited message is empty. Drop it instead.");
+                }
+                boolean released = forward ? interceptor.forward(id, edited, flag(query, "holdResponse")) : interceptor.drop(id);
+                if (!released) { error(ex, 409, "This message was already forwarded or dropped."); return; }
+            }
+        } else {
+            error(ex, 404, "There is nothing at this address.");
+            return;
+        }
+        send(ex, 200, JSON, bytes(interceptor.json()));
+    }
+
+    private static boolean flag(Map<String, String> query, String name) {
+        String given = query.getOrDefault(name, "0");
+        if (!given.equals("0") && !given.equals("1")) throw new IllegalArgumentException(name + " must be 0 or 1");
+        return given.equals("1");
+    }
+
+    private void read(HttpExchange ex, String path) throws IOException {
+        Matcher held = HELD.matcher(path);
+        if (held.matches()) {
+            Optional<byte[]> raw = session.interceptor().bytes(Long.parseLong(held.group(1)));
+            if (raw.isEmpty()) error(ex, 404, "This message was already forwarded or dropped.");
+            else captured(ex, raw.get(), "held-" + held.group(1));
             return;
         }
         Matcher entry = ENTRY.matcher(path);
@@ -130,6 +189,7 @@ public final class WebServer implements AutoCloseable {
         switch (path) {
             case "/api/status" -> send(ex, 200, JSON, bytes(status()));
             case "/api/history" -> send(ex, 200, JSON, bytes(history.list(HistoryApi.Filter.from(query(ex)))));
+            case "/api/intercept" -> send(ex, 200, JSON, bytes(session.interceptor().json()));
             case "/api/events" -> events(ex);
             case "/api/ca.cer" -> certificate(ex);
             case "/" -> page(ex, "/index.html");
@@ -159,11 +219,14 @@ public final class WebServer implements AutoCloseable {
         Optional<LogEntry> found = history.find(number);
         if (found.isEmpty()) { error(ex, 404, "Item " + number + " is no longer in the history."); return; }
         if (side == null) { send(ex, 200, JSON, bytes(HistoryApi.row(found.get()))); return; }
-        byte[] raw = HistoryApi.bytes(found.get(), side.equals("request"));
+        captured(ex, HistoryApi.bytes(found.get(), side.equals("request")), number + "-" + side);
+    }
+
+    /** Bytes from a site under test: cut unless asked for whole, and a download if anything opens them directly, never a page. */
+    private static void captured(HttpExchange ex, byte[] raw, String name) throws IOException {
         ex.getResponseHeaders().set("X-Full-Length", String.valueOf(raw.length));
         boolean cut = raw.length > SHOWN_BYTES && !"1".equals(query(ex).get("full"));
-        // Bytes from a site under test: a download if anything opens them directly, never a page.
-        ex.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"" + number + "-" + side + ".txt\"");
+        ex.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"" + name + ".txt\"");
         send(ex, 200, "application/octet-stream", cut ? Arrays.copyOf(raw, SHOWN_BYTES) : raw);
     }
 
@@ -182,11 +245,13 @@ public final class WebServer implements AutoCloseable {
             ex.sendResponseHeaders(200, 0);
             OutputStream out = ex.getResponseBody();
             // Sent at once, so a tab that lost the connection catches up on what it missed.
-            long seen = changes.stamp();
-            write(out, "event: history\ndata: {}\n\n");
+            Changes.Stamps seen = changes.stamps();
+            write(out, event("history") + event("intercept"));
             while (true) {
-                long now = changes.await(seen, KEEP_ALIVE_MILLIS);
-                write(out, now == seen ? ": still here\n\n" : "event: history\ndata: {}\n\n");
+                Changes.Stamps now = changes.await(seen, KEEP_ALIVE_MILLIS);
+                String said = (now.history() == seen.history() ? "" : event("history"))
+                        + (now.intercept() == seen.intercept() ? "" : event("intercept"));
+                write(out, said.isEmpty() ? ": still here\n\n" : said);
                 seen = now;
                 Thread.sleep(LEAST_GAP_MILLIS);
             }
@@ -196,6 +261,8 @@ public final class WebServer implements AutoCloseable {
             streams.release();
         }
     }
+
+    private static String event(String name) { return "event: " + name + "\ndata: {}\n\n"; }
 
     private static void page(HttpExchange ex, String path) throws IOException {
         if (path.startsWith("/api/") || !PAGE.matcher(path).matches()) { error(ex, 404, "There is nothing at this address."); return; }

@@ -6,30 +6,41 @@ import opensuite.core.MessageStore;
 import java.util.List;
 
 /**
- * Says that the history changed, and not how: a browser asks again for the rows it shows. However fast traffic
- * arrives, a waiting tab is told once for all of it.
+ * Says that the history or the held messages changed, and not how: a browser asks again for what it shows. However
+ * fast traffic arrives, a waiting tab is told once for all of it.
  */
 final class Changes implements MessageStore.Listener {
 
-    private long stamp;
+    /** How often each has changed. */
+    record Stamps(long history, long intercept) {}
 
-    @Override public void entryAdded(LogEntry e) { changed(); }
-    @Override public void entryUpdated(LogEntry e) { changed(); }
-    @Override public void entryRemoved(LogEntry e) { changed(); }
-    @Override public void reloaded(List<LogEntry> all) { changed(); }
+    private Stamps stamps = new Stamps(0, 0);
 
-    private synchronized void changed() { stamp++; notifyAll(); }
+    @Override public void entryAdded(LogEntry e) { historyChanged(); }
+    @Override public void entryUpdated(LogEntry e) { historyChanged(); }
+    @Override public void entryRemoved(LogEntry e) { historyChanged(); }
+    @Override public void reloaded(List<LogEntry> all) { historyChanged(); }
 
-    synchronized long stamp() { return stamp; }
+    private synchronized void historyChanged() {
+        stamps = new Stamps(stamps.history() + 1, stamps.intercept());
+        notifyAll();
+    }
 
-    /** Wait until the stamp is no longer {@code seen}, or the time is up; gives the stamp as it is then. */
-    synchronized long await(long seen, long millis) throws InterruptedException {
+    synchronized void interceptChanged() {
+        stamps = new Stamps(stamps.history(), stamps.intercept() + 1);
+        notifyAll();
+    }
+
+    synchronized Stamps stamps() { return stamps; }
+
+    /** Wait until something is no longer as {@code seen}, or the time is up; gives the stamps as they are then. */
+    synchronized Stamps await(Stamps seen, long millis) throws InterruptedException {
         long deadline = System.nanoTime() + millis * 1_000_000;
-        while (stamp == seen) {
+        while (stamps.equals(seen)) {
             long left = (deadline - System.nanoTime()) / 1_000_000;
             if (left <= 0) break;
             wait(left);
         }
-        return stamp;
+        return stamps;
     }
 }

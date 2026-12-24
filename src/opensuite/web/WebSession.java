@@ -25,6 +25,7 @@ public final class WebSession implements AutoCloseable {
 
     private final SuiteContext ctx = new SuiteContext();
     private final ProxyServer proxy;
+    private final Interceptor interceptor;
     private final ScheduledExecutorService autosave = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().daemon().name("web-autosave").factory());
     private boolean closed;
@@ -43,6 +44,7 @@ public final class WebSession implements AutoCloseable {
             openProject(home, project);
             proxy = new ProxyServer(ctx, home.resolve("ca"));
             applySettings();
+            interceptor = new Interceptor(proxy, ctx.settings());
             proxy.listeners().get(0).port = proxyPort;
             proxy.startAll();
             ctx.setProxyPort(proxyPort());
@@ -75,6 +77,9 @@ public final class WebSession implements AutoCloseable {
 
     public ProxyServer proxy() { return proxy; }
 
+    /** The messages held for the user, and whether any are. */
+    Interceptor interceptor() { return interceptor; }
+
     /** The port the proxy is listening on, or -1 when it could not start. */
     public int proxyPort() {
         for (ProxyListener l : proxy.listeners()) if (l.running) return l.port;
@@ -85,6 +90,7 @@ public final class WebSession implements AutoCloseable {
     @Override public synchronized void close() throws IOException {
         if (closed) return;
         closed = true;
+        interceptor.hold(false);   // before the proxy stops, so nothing arriving meanwhile is held with nobody to release it
         proxy.stopAll();
         try {
             if (ctx.projectFile() != null) StateIO.save(ctx, ctx.projectFile());

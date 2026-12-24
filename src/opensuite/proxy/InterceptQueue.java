@@ -132,6 +132,17 @@ public class InterceptQueue {
         if (removed) tell();
     }
 
+    /**
+     * Forward or drop {@code p}, with these bytes in place of its own unless they are null. False when it had already
+     * been released: with several places to act from, the first one counts and the others learn that they were late.
+     */
+    public boolean release(Pending p, Action a, byte[] editedBytes) {
+        synchronized (this) { if (!held.remove(p)) return false; }
+        p.resolve(a, editedBytes);
+        tell();
+        return true;
+    }
+
     /** The messages held now, oldest first. */
     public synchronized List<Pending> held() { return List.copyOf(held); }
 

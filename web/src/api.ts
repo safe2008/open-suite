@@ -48,8 +48,29 @@ export class ApiError extends Error {
   }
 }
 
-async function get(path: string, signal?: AbortSignal): Promise<Response> {
-  const response = await fetch(path, { signal })
+export interface Held {
+  id: number
+  kind: Side
+  heldAt: number
+  method: string
+  host: string
+  path: string
+  /** 0 for a request. */
+  status: number
+  length: number
+}
+
+export interface Intercept {
+  enabled: boolean
+  responses: boolean
+  /** Oldest first. */
+  held: Held[]
+}
+
+const get = (path: string, signal?: AbortSignal) => ask(path, { signal })
+
+async function ask(path: string, options: RequestInit): Promise<Response> {
+  const response = await fetch(path, options)
   if (response.ok) return response
   const body: unknown = await response.json().catch(() => null)
   const said = body && typeof body === 'object' && 'error' in body ? String(body.error) : `Open Suite answered ${response.status}.`
@@ -66,7 +87,36 @@ export async function getHistory(filter: Filter, limit: number, signal?: AbortSi
 }
 
 export async function getMessage(number: number, side: Side, full: boolean, signal?: AbortSignal): Promise<Message> {
-  const response = await get(`/api/history/${number}/${side}${full ? '?full=1' : ''}`, signal)
+  return message(await get(`/api/history/${number}/${side}${full ? '?full=1' : ''}`, signal))
+}
+
+async function message(response: Response): Promise<Message> {
   const bytes = new Uint8Array(await response.arrayBuffer())
   return { bytes, fullLength: Number(response.headers.get('X-Full-Length') ?? bytes.length) }
+}
+
+export async function getIntercept(signal?: AbortSignal): Promise<Intercept> {
+  return (await get('/api/intercept', signal)).json()
+}
+
+export async function getHeld(id: number, signal?: AbortSignal): Promise<Message> {
+  return message(await get(`/api/intercept/${id}`, signal))
+}
+
+export async function setIntercept(change: { enabled?: boolean; responses?: boolean }): Promise<void> {
+  const query = new URLSearchParams(Object.entries(change).map(([name, on]) => [name, on ? '1' : '0']))
+  await ask(`/api/intercept?${query}`, { method: 'POST' })
+}
+
+export async function releaseHeld(
+  id: number,
+  how: 'forward' | 'drop',
+  { edited, holdResponse }: { edited?: Uint8Array<ArrayBuffer>; holdResponse?: boolean } = {},
+): Promise<void> {
+  const query = new URLSearchParams({ edited: edited ? '1' : '0', holdResponse: holdResponse ? '1' : '0' })
+  await ask(`/api/intercept/${id}/${how}?${query}`, { method: 'POST', body: edited })
+}
+
+export async function releaseAll(how: 'forward' | 'drop'): Promise<void> {
+  await ask(`/api/intercept/all/${how}`, { method: 'POST' })
 }

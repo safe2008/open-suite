@@ -5,7 +5,9 @@
   "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
+    "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "test": "node --test src/*.test.ts",
     "e2e": "playwright test"
   },
   "dependencies": {

@@ -21,6 +21,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 /** The Web App's server: who it answers, and that proxied traffic reaches its pages and its project file. */
 public final class WebServerTest {
@@ -36,13 +37,22 @@ public final class WebServerTest {
 
     /** One request written by hand, since Java's client will not send a Host or an Origin of the test's choosing. */
     private static Answer ask(int port, String method, String target, String... headers) throws Exception {
+        return exchange(port, method, target, "", headers);
+    }
+
+    /** A POST as the pages make it. */
+    private static Answer post(WebServer server, String cookie, String target, String body) throws Exception {
+        return exchange(server.port(), "POST", target, body, cookie, "Origin: http://127.0.0.1:" + server.port(), "Content-Length: " + body.length());
+    }
+
+    private static Answer exchange(int port, String method, String target, String body, String... headers) throws Exception {
         try (Socket s = new Socket(InetAddress.getLoopbackAddress(), port)) {
             s.setSoTimeout(10_000);
             StringBuilder b = new StringBuilder(method + " " + target + " HTTP/1.1\r\nConnection: close\r\n");
             boolean host = false;
             for (String h : headers) { b.append(h).append("\r\n"); host |= h.startsWith("Host:"); }
             if (!host) b.append("Host: 127.0.0.1:").append(port).append("\r\n");
-            s.getOutputStream().write(b.append("\r\n").toString().getBytes(StandardCharsets.ISO_8859_1));
+            s.getOutputStream().write(b.append("\r\n").append(body).toString().getBytes(StandardCharsets.ISO_8859_1));
             String all = new String(s.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
             int end = all.indexOf("\r\n\r\n");
             return new Answer(Integer.parseInt(all.split(" ")[1]), all.substring(0, end), all.substring(end + 4));
@@ -85,6 +95,7 @@ public final class WebServerTest {
         access();
         history();
         traffic();
+        intercept();
         options();
     }
 
@@ -188,6 +199,137 @@ public final class WebServerTest {
                         "with its response");
             });
         });
+    }
+
+    /** A site that says what it was sent, and a request to it through the proxy that is left running. */
+    private static final class Visit implements AutoCloseable {
+        final ServerSocket site = new ServerSocket(0, 5, InetAddress.getLoopbackAddress());
+        final java.util.concurrent.BlockingQueue<String> arrived = new java.util.concurrent.LinkedBlockingQueue<>();
+        final int proxyPort;
+
+        Visit(WebSession session) throws Exception {
+            proxyPort = session.proxyPort();
+            Thread.ofVirtual().start(() -> {
+                while (true) {
+                    try (Socket c = site.accept()) {
+                        c.setSoTimeout(400);   // whatever has come by then is the whole request
+                        java.io.ByteArrayOutputStream got = new java.io.ByteArrayOutputStream();
+                        try { for (int b; (b = c.getInputStream().read()) >= 0; ) got.write(b); }
+                        catch (java.net.SocketTimeoutException e) { /* the request is in */ }
+                        if (got.size() == 0) continue;
+                        arrived.add(got.toString(StandardCharsets.ISO_8859_1));
+                        c.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 4\r\nConnection: close\r\n\r\nreal".getBytes());
+                    } catch (java.io.IOException e) {
+                        if (site.isClosed()) return;
+                    }
+                }
+            });
+        }
+
+        /** What the visitor's browser gets, once it gets it. */
+        java.util.concurrent.CompletableFuture<String> send(String path) {
+            String host = "127.0.0.1:" + site.getLocalPort();
+            return java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                try (Socket s = new Socket(InetAddress.getLoopbackAddress(), proxyPort)) {
+                    s.setSoTimeout(20_000);
+                    s.getOutputStream().write(("POST http://" + host + path + " HTTP/1.1\r\nHost: " + host
+                            + "\r\nConnection: close\r\nContent-Length: 3\r\n\r\nabc").getBytes());
+                    return new String(s.getInputStream().readAllBytes(), StandardCharsets.ISO_8859_1);
+                } catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+            });
+        }
+
+        @Override public void close() throws Exception { site.close(); }
+    }
+
+    private static List<JsonValue> held(WebServer server, String cookie, int count) throws Exception {
+        for (int i = 0; i < 200; i++) {
+            List<JsonValue> held = JsonValue.parse(ask(server.port(), "GET", "/api/intercept", cookie).body()).get("held").asArray();
+            if (held.size() == count) return held;
+            Thread.sleep(25);
+        }
+        throw new AssertionError("there were never " + count + " messages held");
+    }
+
+    private void intercept() {
+        Harness.test("a held request waits, and is sent as it was edited", () -> serving(null, folder(), (session, server) -> {
+            String cookie = cookie(server);
+            try (Visit visit = new Visit(session)) {
+                Expect.equal(post(server, cookie, "/api/intercept?enabled=1", "").status(), 200, "switched on");
+                var answer = visit.send("/pay");
+                JsonValue held = held(server, cookie, 1).get(0);
+                Expect.equal(held.get("path").asString() + " " + held.get("kind").asString(), "/pay request", "what is held");
+                Expect.isTrue(visit.arrived.isEmpty(), "nothing has reached the site");
+                String at = "/api/intercept/" + held.get("id").asInt(), shown = ask(server.port(), "GET", at, cookie).body();
+                Expect.isTrue(shown.endsWith("\r\n\r\nabc"), "its bytes are shown");
+
+                Expect.equal(post(server, cookie, at + "/forward?edited=1", shown.replace("/pay", "/free").replace("abc", "abcdef")).status(), 200, "forwarded");
+                String got = visit.arrived.poll(10, java.util.concurrent.TimeUnit.SECONDS);
+                Expect.isTrue(got != null && got.startsWith("POST /free ") && got.endsWith("abcdef"), "the site gets the edit: " + got);
+                Expect.isTrue(got.contains("Content-Length: 6"), "with its length put right");
+                Expect.isTrue(answer.get(20, java.util.concurrent.TimeUnit.SECONDS).endsWith("real"), "the browser is answered");
+                Expect.equal(post(server, cookie, at + "/drop", "").status(), 409, "a second tab acting on it is told it was late");
+            }
+        }));
+
+        Harness.test("a dropped request never reaches the site, and a held response can be changed", () -> serving(null, folder(), (session, server) -> {
+            String cookie = cookie(server);
+            try (Visit visit = new Visit(session)) {
+                post(server, cookie, "/api/intercept?enabled=1", "");
+                var dropped = visit.send("/dropped");
+                post(server, cookie, "/api/intercept/" + held(server, cookie, 1).get(0).get("id").asInt() + "/drop", "");
+                Expect.isFalse(dropped.get(20, java.util.concurrent.TimeUnit.SECONDS).contains("real"), "no answer from the site");
+                Expect.isTrue(visit.arrived.isEmpty(), "the site saw nothing");
+
+                var changed = visit.send("/changed");
+                post(server, cookie, "/api/intercept/" + held(server, cookie, 1).get(0).get("id").asInt() + "/forward?holdResponse=1", "");
+                JsonValue response = null;
+                for (int i = 0; i < 200 && response == null; i++) {
+                    for (JsonValue h : JsonValue.parse(ask(server.port(), "GET", "/api/intercept", cookie).body()).get("held").asArray())
+                        if (h.get("kind").asString().equals("response")) response = h;
+                    Thread.sleep(25);
+                }
+                Expect.notNull(response, "the response is held");
+                String at = "/api/intercept/" + response.get("id").asInt();
+                post(server, cookie, at + "/forward?edited=1", ask(server.port(), "GET", at, cookie).body().replace("real", "faked"));
+                Expect.isTrue(changed.get(20, java.util.concurrent.TimeUnit.SECONDS).endsWith("faked"), "the browser gets the edit");
+            }
+        }));
+
+        Harness.test("switching off, and stopping, let everything held go on", () -> {
+            var last = new java.util.concurrent.atomic.AtomicReference<java.util.concurrent.CompletableFuture<String>>();
+            Visit[] open = new Visit[1];
+            serving(null, folder(), (session, server) -> {
+                String cookie = cookie(server);
+                open[0] = new Visit(session);
+                post(server, cookie, "/api/intercept?enabled=1", "");
+                var one = open[0].send("/one");
+                var two = open[0].send("/two");
+                held(server, cookie, 2);
+                post(server, cookie, "/api/intercept?enabled=0", "");
+                Expect.isTrue(one.get(20, java.util.concurrent.TimeUnit.SECONDS).endsWith("real")
+                        && two.get(20, java.util.concurrent.TimeUnit.SECONDS).endsWith("real"), "both are answered");
+                held(server, cookie, 0);
+                open[0].send("/not-held").get(20, java.util.concurrent.TimeUnit.SECONDS);
+                post(server, cookie, "/api/intercept?enabled=1", "");
+                last.set(open[0].send("/at-the-end"));
+                held(server, cookie, 1);
+            });
+            try {
+                last.get().handle((a, e) -> a).get(20, java.util.concurrent.TimeUnit.SECONDS);   // no thread is left waiting
+                open[0].close();
+            } catch (Exception e) { throw new RuntimeException(e); }
+        });
+
+        Harness.test("holding is changed by the Web App's own pages only", () -> serving(null, folder(), (session, server) -> {
+            String cookie = cookie(server);
+            Expect.equal(ask(server.port(), "POST", "/api/intercept?enabled=1", cookie, "Content-Length: 0").status(), 403, "no origin");
+            Expect.equal(ask(server.port(), "POST", "/api/intercept?enabled=1", cookie, "Origin: http://evil.test", "Content-Length: 0").status(), 403, "another site");
+            Expect.equal(ask(server.port(), "GET", "/api/intercept/all/drop", cookie).status(), 404, "a link");
+            Expect.isFalse(session.proxy().interceptingEnabled, "still off");
+            Expect.equal(post(server, "Cookie: none=1", "/api/intercept?enabled=1", "").status(), 401, "not signed in");
+            Expect.equal(post(server, cookie, "/api/intercept?enabled=yes", "").status(), 400, "neither on nor off");
+        }));
     }
 
     private static void waitForEvent(BufferedReader lines) throws Exception {
