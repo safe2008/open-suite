@@ -136,10 +136,9 @@ describes how releases are built.
 
 ### The Web App (in development)
 
-The Web App is Open Suite in your own browser, on your own computer, with no window of its own. So far it runs the
-proxy, shows its HTTP history live, keeps it in a project file, holds requests and responses for you to edit,
-forward or drop, and has Repeater, with the same tabs as the desktop application; the other tools are in the desktop
-application only.
+The Web App is Open Suite in your own browser, on your own computer, with no window of its own. It has the
+desktop application's tabs, with the main features of each, and shares its projects and settings. What it still
+lacks is listed in [web/TASKS.md](web/TASKS.md); extensions run in the desktop application only.
 Building its pages needs [Node](https://nodejs.org) 22.12 or newer.
 
 ```
