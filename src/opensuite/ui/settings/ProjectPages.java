@@ -55,7 +55,8 @@ public final class ProjectPages {
         Settings s = ctx.settings();
         Collaborator collab = ctx.collaborator();
         SettingsPage p = new SettingsPage();
-        String mode = s.get(Collaborator.SERVER_KEY, "").isEmpty() ? "default" : s.get("oast.mode", "private");
+        // "None" has no server either, and opening this page must not turn it back into the default.
+        String mode = "none".equals(s.get("oast.mode", "")) ? "none" : s.get(Collaborator.SERVER_KEY, "").isEmpty() ? "default" : s.get("oast.mode", "private");
         JRadioButton useDefault = Ui.radio("Use the default Collaborator server", "default".equals(mode));
         JRadioButton none = Ui.radio("Don't use Collaborator", "none".equals(mode));
         JRadioButton priv = Ui.radio("Use a private Collaborator server:", "private".equals(mode));

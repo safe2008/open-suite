@@ -1,5 +1,6 @@
 package opensuite.oast;
 
+import opensuite.core.SuiteContext;
 import opensuite.testkit.Expect;
 import opensuite.testkit.Harness;
 
@@ -10,6 +11,17 @@ public final class CollaboratorServersTest {
 
     public void run() {
         Harness.suite("collaborator servers");
+
+        Harness.test("opening the Collaborator's settings does not turn it back on", () -> {
+            SuiteContext ctx = new SuiteContext();
+            for (String mode : new String[]{"none", "default"}) {
+                ctx.settings().set("oast.mode", mode);
+                ctx.settings().set(Collaborator.SERVER_KEY, "");
+                try { javax.swing.SwingUtilities.invokeAndWait(() -> opensuite.ui.settings.ProjectPages.collaborator(ctx)); }
+                catch (Exception e) { throw new RuntimeException(e); }
+                Expect.equal(ctx.settings().get("oast.mode", ""), mode, "as it was");
+            }
+        });
 
         Harness.test("with no server set, the public ones are tried in turn", () -> {
             List<String> tried = Collaborator.serversToTry("");
