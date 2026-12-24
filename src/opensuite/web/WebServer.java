@@ -68,6 +68,10 @@ import java.util.regex.Pattern;
  * GET /api/tasks                       the Dashboard's tasks; /{number} is one with its log and what it audited,
  *                                      /{number}/issues and /{number}/history?q= what it found and sent
  * POST /api/tasks                      start the scan in the body; /{number}/{pause|resume|again|remove}
+ * GET /api/decoder                     the names of the transforms; POST /api/decoder runs steps on data and
+ *                                      POST /api/decoder/smart names the decodes the data in the body needs
+ * POST /api/compare                    the differences of two pieces of data
+ * POST /api/issue?key=&amp;false=        mark an issue as a false positive, or as real again
  * GET /api/eventlog                    what Open Suite has reported, newest first
  * GET /api/issues                      every issue, most serious first
  * GET /api/memory                      the memory in use
@@ -208,6 +212,18 @@ public final class WebServer implements AutoCloseable {
         Matcher node = NODE.matcher(path), rule = RULE.matcher(path);
         if (node.matches() && node.group(2).equals("scope")) {
             changeTarget(ex, target.setInScope(Long.parseLong(node.group(1)), flag(query, "in")));
+            return;
+        }
+        String answer = switch (path) {
+            case "/api/decoder" -> DataApi.transform(new String(edited(ex), StandardCharsets.UTF_8));
+            case "/api/decoder/smart" -> DataApi.smart(edited(ex));
+            case "/api/compare" -> DataApi.compare(new String(edited(ex), StandardCharsets.UTF_8));
+            default -> null;
+        };
+        if (answer != null) { send(ex, 200, JSON, bytes(answer)); return; }
+        if (path.equals("/api/issue")) {
+            if (suite.setFalsePositive(query.getOrDefault("key", ""), flag(query, "false"))) send(ex, 200, JSON, bytes("{}"));
+            else error(ex, 409, "This issue was removed.");
             return;
         }
         Matcher task = TASK.matcher(path);
@@ -381,6 +397,7 @@ public final class WebServer implements AutoCloseable {
                 send(ex, 200, JSON, bytes(target.tree(query.getOrDefault("open", ""), flag(query, "inScope"))));
             }
             case "/api/tasks" -> send(ex, 200, JSON, bytes(tasks.list()));
+            case "/api/decoder" -> send(ex, 200, JSON, bytes(DataApi.transforms()));
             case "/api/organizer" -> send(ex, 200, JSON, bytes(organizer.list()));
             case "/api/scope" -> send(ex, 200, JSON, bytes(target.scope()));
             case "/api/issue", "/api/issue/request", "/api/issue/response" -> issue(ex, path.substring("/api/issue".length()));

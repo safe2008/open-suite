@@ -62,6 +62,13 @@ final class SuiteApi {
     /** The issue with this key, which the list gives. */
     Optional<Issue> find(String key) { return ctx.issues().stream().filter(i -> i.dedupeKey().equals(key)).findFirst(); }
 
+    /** Mark an issue as one that was looked at and dismissed, or as real again. False when it is gone. */
+    boolean setFalsePositive(String key, boolean dismissed) {
+        Optional<Issue> found = find(key);
+        found.ifPresent(i -> { i.setFalsePositive(dismissed); ctx.issuesChanged(); });
+        return found.isPresent();
+    }
+
     /** What an advisory says. All of it is text: some of it was sent by the site. */
     static String advisory(Issue i) {
         return "{\"title\":" + Json.quote(i.title())

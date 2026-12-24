@@ -23,7 +23,7 @@ import java.util.zip.GZIPOutputStream;
  * works on bytes: text is only ever a 1:1 ISO-8859-1 view of those bytes, so a
  * decode followed by the matching encode gives back what you started with.
  */
-final class Transforms {
+public final class Transforms {
     private Transforms() {}
 
     static final String DECODE = "decode";
@@ -81,15 +81,15 @@ final class Transforms {
     }
 
     /** The name this kind of operation lists for {@code name} (found without regard to case), or null when it has none. */
-    static String canonical(String kind, String name) {
+    public static String canonical(String kind, String name) {
         String[] list = switch (kind) { case DECODE -> decodeItems(); case ENCODE -> encodeItems(); case HASH -> hashItems(); default -> new String[0]; };
         for (int i = 1; i < list.length; i++) if (list[i].strip().equalsIgnoreCase(name.strip())) return list[i].strip();
         return null;
     }
 
-    static String[] decodeItems() { return items("Decode as ..."); }
+    public static String[] decodeItems() { return items("Decode as ..."); }
 
-    static String[] encodeItems() { return items("Encode as ..."); }
+    public static String[] encodeItems() { return items("Encode as ..."); }
 
     private static String[] items(String first) {
         String[] out = new String[NAMES.length + 1];
@@ -99,7 +99,7 @@ final class Transforms {
     }
 
     /** Whatever message digests this JVM actually offers, sorted. */
-    static String[] hashItems() {
+    public static String[] hashItems() {
         List<String> names = new ArrayList<>();
         for (String a : Security.getAlgorithms("MessageDigest")) names.add(" " + a);
         names.sort(null);
@@ -107,7 +107,7 @@ final class Transforms {
         return names.toArray(new String[0]);
     }
 
-    static byte[] apply(String kind, String name, byte[] data) throws Exception {
+    public static byte[] apply(String kind, String name, byte[] data) throws Exception {
         String n = name.trim();
         return switch (kind) {
             case DECODE -> decode(n, data);
@@ -184,7 +184,7 @@ final class Transforms {
      * items, outermost first: each is guessed from the result of the one before,
      * up to {@link #MOST_LAYERS}. Empty when nothing is recognised.
      */
-    static java.util.List<String> layers(byte[] data) {
+    public static java.util.List<String> layers(byte[] data) {
         java.util.List<String> out = new java.util.ArrayList<>();
         byte[] current = data;
         while (out.size() < MOST_LAYERS) {

@@ -108,6 +108,7 @@ public final class WebServerTest {
         target();
         organizer();
         tasks();
+        data();
         frame();
         options();
     }
@@ -564,6 +565,48 @@ public final class WebServerTest {
                     "{\"urls\":[\"http://shop.test/\"],\"configuration\":\"Furious\"}"})
                 Expect.equal(post(server, key, "/api/tasks", body).status(), 400, body);
             Expect.equal(session.context().tasks().size(), 0, "no task was made");
+        }));
+    }
+
+    private static String base64(String latin1) {
+        return java.util.Base64.getEncoder().encodeToString(latin1.getBytes(StandardCharsets.ISO_8859_1));
+    }
+
+    private void data() {
+        Harness.test("data is put through one step after another", () -> serving(null, folder(), (session, server) -> {
+            String key = key(server);
+            String steps = "\"steps\":[{\"kind\":\"decode\",\"name\":\"URL\"},{\"kind\":\"decode\",\"name\":\"base64\"},{\"kind\":\"hash\",\"name\":\"MD5\"}]";
+            JsonValue results = JsonValue.parse(post(server, key, "/api/decoder", "{\"data\":\"" + base64("aGk%3d") + "\"," + steps + "}").body()).get("results");
+            Expect.equal(results.at(0).get("data").asString() + " " + results.at(1).get("data").asString(), base64("aGk=") + " " + base64("hi"), "each made from the last");
+            byte[] md5 = java.util.Base64.getDecoder().decode(results.at(2).get("data").asString());
+            Expect.equal(java.util.HexFormat.of().formatHex(md5), "49f68a5c8493ec2c0bf489821c21fc3b", "the digest of hi");
+            results = JsonValue.parse(post(server, key, "/api/decoder", "{\"data\":\"" + base64("zz") + "\",\"steps\":[{\"kind\":\"decode\",\"name\":\"gzip\"},{\"kind\":\"hash\",\"name\":\"MD5\"}]}").body()).get("results");
+            Expect.isTrue(results.asArray().size() == 1 && results.at(0).get("error") != null, "it ends at a step that fails");
+            Expect.equal(post(server, key, "/api/decoder/smart", "aGVsbG8gd29ybGQ%3D").body(), "{\"decode\":[\"url\",\"base64\"]}", "what it looks like");
+            for (String body : new String[]{"", "[]", "{\"data\":\"*\",\"steps\":[]}", "{\"data\":\"\"}", "{\"data\":\"\",\"steps\":[1]}",
+                    "{\"data\":\"\",\"steps\":[{\"kind\":\"crypto\",\"name\":\"aes\"}]}"})
+                Expect.equal(post(server, key, "/api/decoder", body).status(), 400, body);
+        }));
+
+        Harness.test("two pieces of data are compared by words and by bytes", () -> serving(null, folder(), (session, server) -> {
+            String key = key(server), sides = "{\"left\":\"" + base64("a cat sat") + "\",\"right\":\"" + base64("a cot sat") + "\",\"words\":";
+            JsonValue words = JsonValue.parse(post(server, key, "/api/compare", sides + "true}").body());
+            Expect.equal(words.get("differences").asInt(), 1, "one word");
+            Expect.equal(words.get("blocks").at(1).get("kind").asString() + words.get("blocks").at(1).get("left").asString(), "modified" + base64("cat"), "the whole word");
+            JsonValue bytes = JsonValue.parse(post(server, key, "/api/compare", sides + "false}").body());
+            Expect.equal(bytes.get("blocks").at(1).get("left").asString(), base64("a"), "one letter of it");
+        }));
+
+        Harness.test("an issue is marked as a false positive and as real again", () -> serving(null, folder(), (session, server) -> {
+            String key = key(server);
+            Issue issue = Issue.builder("Maybe").severity(Issue.Severity.HIGH).service(new HttpService("shop.test", 80, false)).path("/").build();
+            session.context().addIssue(issue);
+            String at = "/api/issue?key=" + java.net.URLEncoder.encode(issue.dedupeKey(), StandardCharsets.UTF_8);
+            Expect.equal(post(server, key, at + "&false=1", "").status(), 200, "marked");
+            Expect.equal(JsonValue.parse(ask(server.port(), "GET", at, key).body()).get("severity").asString(), "False positive", "it says so");
+            post(server, key, at + "&false=0", "");
+            Expect.isFalse(issue.falsePositive(), "real again");
+            Expect.equal(post(server, key, "/api/issue?key=none&false=1", "").status(), 409, "one that is not there");
         }));
     }
 

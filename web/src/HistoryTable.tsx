@@ -16,7 +16,10 @@ export function HistoryTable({ entries, tools = false, selected, onSelect }: Pro
   const row = useRef<HTMLTableRowElement>(null)
 
   // Only when the choice changes, so arriving traffic does not pull the list about.
-  useEffect(() => row.current?.scrollIntoView({ block: 'nearest' }), [selected])
+  useEffect(() => {
+    // Not returned: a browser may give a promise here, and React would call it.
+    void row.current?.scrollIntoView({ block: 'nearest' })
+  }, [selected])
 
   const onKeyDown = (event: KeyboardEvent) => {
     const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0

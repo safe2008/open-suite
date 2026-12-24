@@ -1,3 +1,4 @@
+import { fromBase64, toBase64 } from './bytes'
 import { sessionKey } from './session'
 
 export interface Status {
@@ -441,4 +442,55 @@ export async function changeTask(number: number, what: 'pause' | 'resume' | 'aga
 export async function startScan(wanted: ScanWanted): Promise<number> {
   const response = await ask('/api/tasks', { method: 'POST', body: JSON.stringify(wanted) })
   return ((await response.json()) as { number: number }).number
+}
+
+export async function setFalsePositive(key: string, dismissed: boolean): Promise<void> {
+  await ask(`/api/issue?key=${encodeURIComponent(key)}&false=${dismissed ? '1' : '0'}`, { method: 'POST' })
+}
+
+export type StepKind = 'decode' | 'encode' | 'hash'
+
+export interface Step {
+  kind: StepKind
+  name: string
+}
+
+export type Transforms = Record<StepKind, string[]>
+
+/** What a step made, or why it could not. */
+export type StepResult = { bytes: Uint8Array } | { error: string }
+
+export async function getTransforms(signal?: AbortSignal): Promise<Transforms> {
+  return (await get('/api/decoder', signal)).json()
+}
+
+/** The result of each step, up to and with the first that fails. */
+export async function transform(data: Uint8Array, steps: Step[], signal?: AbortSignal): Promise<StepResult[]> {
+  const response = await ask('/api/decoder', { method: 'POST', body: JSON.stringify({ data: toBase64(data), steps }), signal })
+  const { results } = (await response.json()) as { results: ({ data: string } | { error: string })[] }
+  return results.map((r) => ('data' in r ? { bytes: fromBase64(r.data) } : r))
+}
+
+/** The decodes this data looks like it needs, outermost first. */
+export async function smartDecode(data: Uint8Array): Promise<string[]> {
+  const response = await ask('/api/decoder/smart', { method: 'POST', body: data as Uint8Array<ArrayBuffer> })
+  return ((await response.json()) as { decode: string[] }).decode
+}
+
+export interface Block {
+  kind: 'same' | 'deleted' | 'added' | 'modified'
+  left: Uint8Array
+  right: Uint8Array
+}
+
+export interface Comparison {
+  differences: number
+  blocks: Block[]
+}
+
+export async function compare(left: Uint8Array, right: Uint8Array, words: boolean, signal?: AbortSignal): Promise<Comparison> {
+  const body = JSON.stringify({ left: toBase64(left), right: toBase64(right), words })
+  const response = await ask('/api/compare', { method: 'POST', body, signal })
+  const { differences, blocks } = (await response.json()) as { differences: number; blocks: { kind: Block['kind']; left: string; right: string }[] }
+  return { differences, blocks: blocks.map((b) => ({ kind: b.kind, left: fromBase64(b.left), right: fromBase64(b.right) })) }
 }

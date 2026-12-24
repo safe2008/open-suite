@@ -271,3 +271,17 @@ fieldset .field:first-of-type { margin-top: 0; }
 textarea { font: inherit; }
 dialog .actions { justify-content: flex-end; margin-top: 16px; }
 dialog p { margin-top: 12px; }
+.page > main.decoder { display: block; overflow: auto; padding: 14px 20px; }
+.decoder section + section { margin-top: 18px; }
+.decoder textarea, .paste textarea { width: 100%; box-sizing: border-box; font-family: var(--mono); resize: vertical; }
+.decoder .title { display: flex; align-items: center; margin-bottom: 6px; }
+.decoder h2 { font-size: 13px; color: var(--strong); }
+.page > main.comparer { grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); }
+.paste { padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.clip { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.note-line { padding: 8px 14px; }
+button[aria-pressed='true'] { background: var(--chosen); }
+ins, del, mark { color: inherit; text-decoration: none; }
+ins { background: color-mix(in srgb, var(--ok) 35%, transparent); }
+del { background: color-mix(in srgb, var(--bad) 35%, transparent); }
+mark { background: color-mix(in srgb, var(--warn) 35%, transparent); }

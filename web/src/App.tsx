@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { getIntercept, getRepeater, getStatus, newRepeaterTab, repeatOrganizerItem, type Intercept, type Repeater, type Status } from './api'
+import { ComparerPage } from './ComparerPage'
 import { DashboardPage } from './DashboardPage'
+import { DecoderPage } from './DecoderPage'
 import { HistoryPage } from './HistoryPage'
 import { Gear, Globe, Terminal } from './icons'
 import { InterceptPage } from './InterceptPage'
@@ -19,7 +21,7 @@ import { TOOLS, usePlace, viewOf, viewsOf } from './tools'
 const NOTHING_HELD: Intercept = { enabled: false, requests: true, responses: false, held: [] }
 const NO_TABS: Repeater = { tabs: [], webSocketTabs: 0 }
 /** What has a page. Everything else says that it has none yet. */
-const BUILT: readonly string[] = ['Dashboard', 'Repeater', 'Logger', 'Organizer', 'Intercept', 'HTTP history', 'Site map', 'Scope']
+const BUILT: readonly string[] = ['Dashboard', 'Decoder', 'Comparer', 'Repeater', 'Logger', 'Organizer', 'Intercept', 'HTTP history', 'Site map', 'Scope']
 
 export function App() {
   const [place, go] = usePlace()
@@ -106,6 +108,12 @@ export function App() {
       </Page>
       <Page shown={view === 'Site map' || view === 'Scope'}>
         <TargetPage live={live} scopeShown={view === 'Scope'} onRepeat={repeat} />
+      </Page>
+      <Page shown={place.tool === 'Decoder'}>
+        <DecoderPage />
+      </Page>
+      <Page shown={place.tool === 'Comparer'}>
+        <ComparerPage />
       </Page>
       <Page shown={place.tool === 'Logger'}>
         <HistoryPage live={live} status={status} everything onRepeat={repeat} />

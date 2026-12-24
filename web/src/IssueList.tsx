@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { getAdvisory, getIssueMessage, type Advisory, type Issue, type Issues } from './api'
+import { getAdvisory, getIssueMessage, setFalsePositive, type Advisory, type Issue, type Issues } from './api'
 import { MessageView } from './MessageView'
 
 /** Issues, and the advisory of the one that is chosen. */
@@ -12,7 +12,7 @@ export function IssueList({ issues: { total, issues } }: { issues: Issues }) {
       <div className="list">
         <IssueTable issues={issues} chosen={chosen} onChoose={setChosen} />
       </div>
-      {issue && <AdvisoryView key={issue.key} issueKey={issue.key} />}
+      {issue && <AdvisoryView key={`${issue.key} ${issue.severity}`} issueKey={issue.key} />}
     </div>
   )
 }
@@ -35,6 +35,7 @@ function AdvisoryView({ issueKey }: { issueKey: string }) {
 
   if (problem) return <p className="note">{problem}</p>
   if (!advisory) return <div />
+  const dismissed = advisory.severity === 'False positive'
   return (
     <article className="advisory" aria-label="Advisory">
       <h2>{advisory.title}</h2>
@@ -46,6 +47,9 @@ function AdvisoryView({ issueKey }: { issueKey: string }) {
           </>
         )}
       </p>
+      <button type="button" onClick={() => void setFalsePositive(issueKey, !dismissed).catch((e: Error) => setProblem(e.message))}>
+        {dismissed ? 'This issue is real' : 'Mark as false positive'}
+      </button>
       <Lines title="Where" lines={advisory.locations.map((path) => advisory.host + path)} />
       <Section title="Evidence" text={advisory.evidence} code />
       <Section title="Issue detail" text={advisory.detail} />

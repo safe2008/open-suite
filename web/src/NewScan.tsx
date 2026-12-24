@@ -26,7 +26,9 @@ export function NewScan({ missing, onClose, onStarted }: Props) {
   const [problem, setProblem] = useState(missing)
   const [busy, setBusy] = useState(false)
 
-  useEffect(() => dialog.current?.showModal(), [])
+  useEffect(() => {
+    dialog.current?.showModal()
+  }, [])
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()

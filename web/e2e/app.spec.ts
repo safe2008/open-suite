@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -10,7 +10,8 @@ import path from 'node:path'
 // tests' classes are there for the settings kept in memory, so a run never touches the user's own.
 const root = path.resolve(import.meta.dirname, '../..')
 const home = mkdtempSync(path.join(tmpdir(), 'open-suite-e2e-'))
-const project = path.join(home, 'work.osuite')
+/** Each test's own, which it opens again when it starts the app a second time. */
+let project = ''
 
 let site: http.Server
 let app: ChildProcess
@@ -76,6 +77,11 @@ test.beforeAll(async () => {
   await new Promise((done) => site.once('listening', done))
 })
 
+test.beforeEach(({}, { workerIndex, testId }) => {
+  const folder = path.join(home, `${workerIndex}-${testId}`)
+  mkdirSync(folder, { recursive: true })
+  project = path.join(folder, 'work.osuite')
+})
 test.afterEach(stop)
 
 test.afterAll(() => {
@@ -370,4 +376,37 @@ test('the Dashboard has the two live tasks, and says what a scan needs', async (
   await cards.nth(1).getByRole('button', { name: 'Delete' }).click()
   await cards.nth(1).getByRole('button', { name: 'Stop and delete?' }).click()
   await expect(cards).toHaveCount(1)
+})
+
+test('data is decoded step by step, and two messages are compared', async ({ page }) => {
+  const { link, proxyPort } = await start()
+  await visit(proxyPort, '/one')
+  await visit(proxyPort, '/two')
+  await page.goto(link)
+  await tool(page, 'Decoder').click()
+  const input = page.getByRole('region', { name: 'Input' })
+  await input.getByLabel('Data to decode or encode').fill('aGVsbG8gd29ybGQ%3D')
+  await input.getByRole('button', { name: 'Smart decode' }).click()
+  const plain = page.getByLabel('Result, decoded as base64')
+  await expect(plain).toHaveValue('hello world')
+  await page.getByRole('region', { name: 'Decoded as base64' }).getByLabel('Hash').selectOption('SHA-1')
+  await expect(page.getByLabel('Result, hashed with SHA-1')).toHaveValue(/^00000000 {2}2a ae 6c 35/)
+  // What follows is made again when the text changes.
+  await input.getByLabel('Data to decode or encode').fill('Ynll')
+  await expect(plain).toHaveValue('bye')
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-decoder.png') })
+
+  await tool(page, 'Proxy').click()
+  for (const path of ['/one', '/two']) {
+    await page.locator('tbody tr:visible', { hasText: path }).click()
+    await expect(page.locator('.message:visible').first()).toContainText(`GET ${path}`)
+    await page.locator('.message:visible').first().getByRole('button', { name: 'Send to Comparer' }).click()
+    await expect(page.getByRole('button', { name: 'In the Comparer' })).toBeVisible()
+  }
+  await tool(page, 'Comparer').click()
+  const comparison = page.getByRole('region', { name: 'Comparison' })
+  await expect(comparison.getByRole('status')).toContainText(/\d+ differences/)
+  await expect(comparison.locator('.message mark').first()).toHaveText('/one')
+  await expect(comparison.locator('.message mark', { hasText: '/two' })).toHaveCount(1)
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-comparer.png') })
 })
