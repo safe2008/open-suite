@@ -74,6 +74,10 @@ import java.util.regex.Pattern;
  *                                      POST /api/decoder/smart names the decodes the data in the body needs
  * POST /api/compare                    the differences of two pieces of data
  * POST /api/issue?key=&amp;false=        mark an issue as a false positive, or as real again
+ * GET /api/collaborator                its state and what it was told; /{id}/{request|response} is one side of an interaction
+ * POST /api/collaborator/{what}        start, stop, poll or clear it, or make an address
+ * GET /api/locate?q=&amp;type=&amp;parts=     what the Locator finds in all traffic
+ * POST /api/tokens                     the Sequencer's analysis of the tokens in the body
  * GET /api/proxy                       the proxy's listeners and rules, and what a rule can be made of
  * POST /api/proxy/rules/{kind}         put the rules in the body in place of the request, response, match or websocket rules
  * POST /api/proxy/listeners?port=&amp;all=  add a listener; /{port}/{start|stop|remove}
@@ -98,6 +102,8 @@ public final class WebServer implements AutoCloseable {
     private static final Pattern RELEASE = Pattern.compile("/api/intercept/(\\d{1,18}|all)/(forward|drop)");
     private static final Pattern NODE = Pattern.compile("/api/sitemap/(\\d{1,18})/(items|issues|scope)");
     private static final Pattern KEPT = Pattern.compile("/api/organizer/(\\d{1,18})/([a-z]+)");
+    private static final Pattern INTERACTION = Pattern.compile("/api/collaborator/(\\d{1,18})/(request|response)");
+    private static final Pattern COLLABORATE = Pattern.compile("/api/collaborator/([a-z]+)");
     private static final Pattern LISTENER = Pattern.compile("/api/proxy/listeners/(\\d{1,5})/([a-z]+)");
     private static final Pattern PROXY_RULES = Pattern.compile("/api/proxy/rules/([a-z]+)");
     private static final Pattern MESSAGE = Pattern.compile("/api/websockets/(\\d{1,9})");
@@ -126,6 +132,7 @@ public final class WebServer implements AutoCloseable {
     private final TasksApi tasks;
     private final AttacksApi attacks;
     private final ProxyApi proxy;
+    private final CollaboratorApi collaborator;
     private final Changes changes = new Changes();
     private final SuiteContext.ScopeListener scopeChanged = () -> { changes.changed(Topic.SCOPE); changes.changed(Topic.SITEMAP); };
     private final WebSocketStore.Listener messageSeen = m -> changes.changed(Topic.WEBSOCKETS);
@@ -154,6 +161,7 @@ public final class WebServer implements AutoCloseable {
         session.siteMap().onChange(() -> changes.changed(Topic.SITEMAP));
         session.context().addScopeListener(scopeChanged);
         this.tasks = new TasksApi(session);
+        this.collaborator = new CollaboratorApi(session.context().collaborator(), () -> changes.changed(Topic.COLLABORATOR));
         this.proxy = new ProxyApi(session.proxy(), session.context().wsStore(), () -> changes.changed(Topic.PROXY));
         session.context().wsStore().addListener(messageSeen);
         this.attacks = new AttacksApi(session.context(), () -> changes.changed(Topic.ATTACKS));
@@ -182,6 +190,7 @@ public final class WebServer implements AutoCloseable {
         session.context().removeScopeListener(scopeChanged);
         session.context().removeTaskListener(taskChanged);
         attacks.close();
+        session.context().collaborator().stop();
         session.context().wsStore().removeListener(messageSeen);
         server.stop(0);
         threads.shutdownNow();
@@ -240,6 +249,7 @@ public final class WebServer implements AutoCloseable {
             case "/api/decoder" -> DataApi.transform(new String(edited(ex), StandardCharsets.UTF_8));
             case "/api/decoder/smart" -> DataApi.smart(edited(ex));
             case "/api/attacks" -> "{\"id\":" + attacks.start(new String(edited(ex), StandardCharsets.UTF_8)) + "}";
+            case "/api/tokens" -> DataApi.tokens(new String(edited(ex), StandardCharsets.UTF_8));
             case "/api/compare" -> DataApi.compare(new String(edited(ex), StandardCharsets.UTF_8));
             default -> null;
         };
@@ -247,6 +257,13 @@ public final class WebServer implements AutoCloseable {
         if (path.equals("/api/issue")) {
             if (suite.setFalsePositive(query.getOrDefault("key", ""), flag(query, "false"))) send(ex, 200, JSON, bytes("{}"));
             else error(ex, 409, "This issue was removed.");
+            return;
+        }
+        Matcher asked = COLLABORATE.matcher(path);
+        if (asked.matches()) {
+            Optional<String> done = collaborator.act(asked.group(1));
+            if (done.isEmpty()) error(ex, 404, "The Collaborator cannot do this.");
+            else send(ex, 200, JSON, bytes(done.get()));
             return;
         }
         Matcher listener = LISTENER.matcher(path), rules = PROXY_RULES.matcher(path);
@@ -408,6 +425,13 @@ public final class WebServer implements AutoCloseable {
             }
             return;
         }
+        Matcher interaction = INTERACTION.matcher(path);
+        if (interaction.matches()) {
+            Optional<byte[]> found = collaborator.raw(Long.parseLong(interaction.group(1)), interaction.group(2).equals("request"));
+            if (found.isEmpty()) error(ex, 404, "This interaction was cleared.");
+            else captured(ex, found.get(), "interaction-" + interaction.group(2));
+            return;
+        }
         Matcher frame = MESSAGE.matcher(path);
         if (frame.matches()) {
             Optional<byte[]> found = proxy.webSocketMessage(Integer.parseInt(frame.group(1)));
@@ -467,6 +491,8 @@ public final class WebServer implements AutoCloseable {
                 Map<String, String> query = query(ex);
                 send(ex, 200, JSON, bytes(target.tree(query.getOrDefault("open", ""), flag(query, "inScope"))));
             }
+            case "/api/collaborator" -> send(ex, 200, JSON, bytes(collaborator.json()));
+            case "/api/locate" -> send(ex, 200, JSON, bytes(HistoryApi.locate(session.context(), query(ex))));
             case "/api/proxy" -> send(ex, 200, JSON, bytes(proxy.json()));
             case "/api/websockets" -> send(ex, 200, JSON, bytes(proxy.webSockets(query(ex).get("q"))));
             case "/api/attacks" -> send(ex, 200, JSON, bytes(attacks.list()));

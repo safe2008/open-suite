@@ -4,17 +4,24 @@ import opensuite.core.HttpMessage;
 import opensuite.core.Json;
 import opensuite.core.LogEntry;
 import opensuite.core.MessageStore;
+import opensuite.core.SuiteContext;
+import opensuite.locator.LocatorSearch;
 
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
 /** Recorded traffic as the Web App lists it, for the proxy's history and the Logger: newest first, filtered here so a large project never crosses the wire whole. */
 final class HistoryApi {
 
     static final int DEFAULT_LIMIT = 200, MOST_ROWS = 2000;
+    private static final int MOST_HITS = 1000;
+    private static final long LONGEST_SEARCH_NANOS = 20_000_000_000L;
     private static final String PROXY = "proxy";
 
     /** What the list is narrowed to. An empty tool or text matches everything; a status class of 0 is any status. */
@@ -79,6 +86,28 @@ final class HistoryApi {
         HttpMessage m = request ? e.request() : e.response();
         return m == null ? new byte[0] : m.raw();
     }
+
+    /** What the Locator finds in all recorded traffic, for as long as it may look. */
+    static String locate(SuiteContext ctx, Map<String, String> query) {
+        LocatorSearch.Type type;
+        try { type = LocatorSearch.Type.valueOf(query.getOrDefault("type", "TEXT")); }
+        catch (IllegalArgumentException e) { throw new IllegalArgumentException("There is no such kind of search."); }
+        Set<String> parts = Set.of(query.getOrDefault("parts", "").split(","));
+        LocatorSearch.Options options = new LocatorSearch.Options(type, query.getOrDefault("q", ""), on(query, "regex"), on(query, "case"), on(query, "invert"),
+                new LocatorSearch.Parts(parts.contains("requestHeaders"), parts.contains("requestBody"), parts.contains("responseHeaders"), parts.contains("responseBody")));
+        String problem = LocatorSearch.problem(options);
+        if (problem != null) throw new IllegalArgumentException(problem + ".");
+        if (type == LocatorSearch.Type.TEXT && options.text().isEmpty()) throw new IllegalArgumentException("Write what to look for.");
+        long until = System.nanoTime() + LONGEST_SEARCH_NANOS;
+        BooleanSupplier late = () -> System.nanoTime() > until;
+        boolean inScope = on(query, "inScope");
+        List<LocatorSearch.Hit> hits = LocatorSearch.search(ctx.store().all(), options, e -> !inScope || ctx.scope().isInScope(e), late);
+        return "{\"found\":" + hits.size() + ",\"stopped\":" + (late.getAsBoolean() || hits.size() >= LocatorSearch.MAX_HITS) + ",\"hits\":"
+                + hits.stream().limit(MOST_HITS).map(h -> "{\"count\":" + h.count() + ",\"preview\":" + Json.quote(h.preview()) + ",\"entry\":" + row(h.entry()) + "}")
+                        .collect(Collectors.joining(",", "[", "]")) + "}";
+    }
+
+    private static boolean on(Map<String, String> query, String name) { return "1".equals(query.get(name)); }
 
     static String row(LogEntry e) {
         return "{\"number\":" + e.number()

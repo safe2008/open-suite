@@ -32,9 +32,9 @@ finishes it, with its tests. The main features of every tool come first, in this
 - [x] Intruder: four attack types, simple list and number payloads, results
 - [x] Proxy: WebSocket history, intercept rules, match and replace, listeners
 - [x] Repeater: send history, tab groups
-- [ ] Sequencer: token analysis
-- [ ] Collaborator: generate addresses, poll for interactions
-- [ ] Locator: search the traffic
+- [x] Sequencer: token analysis
+- [x] Collaborator: generate addresses, poll for interactions
+- [x] Locator: search the traffic
 - [ ] Settings: the options the tools above use
 - [ ] Agents: turn them on and off
 - [ ] Extensions: list the scripts and extensions
@@ -51,7 +51,8 @@ finishes it, with its tests. The main features of every tool come first, in this
 - [ ] Decoder: encryption, signed tokens, saved recipes
 - [ ] Comparer: ignoring parts, comparing by meaning
 - [ ] Intruder: resource pools, response matching, redirects, the other payload types, payload processing, saved attacks
-- [ ] Sequencer: live capture
+- [ ] Sequencer: live capture, choosing which tests are run
+- [ ] Locator: watches
 - [ ] Settings: configuration library, hotkeys, every remaining page
 - [ ] Projects: rename, save a copy, import, size
 - [ ] Search over everything

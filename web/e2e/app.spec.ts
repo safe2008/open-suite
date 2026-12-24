@@ -222,10 +222,10 @@ test("the frame is the desktop's: menus, tabs, themes and the status bar", async
   ])
   await expect(page.getByText(/^Memory: [\d.]+[MG]B of [\d.]+GB/)).toBeVisible()
 
-  await tool(page, 'Sequencer').click()
+  await tool(page, 'Agents').click()
   await expect(page.getByText('This is not in the Web App yet.')).toBeVisible()
   await page.reload()
-  await expect(page.getByRole('heading', { name: 'Sequencer' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Agents' })).toBeVisible()
   await page.getByRole('button', { name: 'All issues' }).click()
   await expect(page.getByRole('region', { name: 'All issues' })).toContainText('No issues were found.')
 
@@ -575,4 +575,33 @@ test('repeater goes back through its sends and keeps tabs in groups', async ({ p
   await group.getByRole('button', { name: /logins/ }).click()
   await expect(group.getByRole('button')).toHaveCount(1)
   await expect(group).toContainText('1')
+})
+
+test('tokens are analysed, traffic is searched, and the Collaborator says where it would register', async ({ page }) => {
+  const { link, proxyPort } = await start()
+  await visit(proxyPort, '/hay')
+  await visit(proxyPort, '/needle')
+  await page.goto(link)
+  await tool(page, 'Sequencer').click()
+  await page.getByLabel('Tokens, one to a line').fill(Array.from({ length: 200 }, (_, i) => createHash('sha1').update(String(i)).digest('hex')).join('\n'))
+  await expect(page.getByText('200 tokens')).toBeVisible()
+  await page.getByRole('button', { name: 'Analyze now' }).click()
+  await expect(page.getByRole('region', { name: 'Analysis' })).toContainText('quality grade : excellent')
+  await page.getByRole('button', { name: 'Bit-level analysis' }).click()
+  await expect(page.getByRole('region', { name: 'Analysis' })).toContainText('FIPS monobit test')
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-sequencer.png') })
+
+  await tool(page, 'Locator').click()
+  const search = page.getByRole('form', { name: 'Search all traffic' })
+  await search.getByRole('searchbox').fill('page /needle')
+  await search.getByRole('button', { name: 'Search' }).click()
+  await expect(page.getByLabel('Search result')).toHaveText('1 message')
+  await page.locator('tbody tr:visible').click()
+  await expect(page.getByRole('region', { name: 'Response' }).last()).toContainText('page /needle')
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-locator.png') })
+
+  // Not started: that would register with a public server.
+  await tool(page, 'Collaborator').click()
+  await expect(page.getByLabel('Collaborator state')).toContainText('Starting registers with https://')
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-collaborator.png') })
 })

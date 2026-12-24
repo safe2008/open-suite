@@ -111,6 +111,7 @@ public final class WebServerTest {
         data();
         attacks();
         proxyRules();
+        lookingInto();
         frame();
         options();
     }
@@ -751,6 +752,77 @@ public final class WebServerTest {
             Expect.equal(found.get("matched").asInt() + "/" + found.get("total").asInt(), "1/2", "found by its text");
             Expect.equal(ask(server.port(), "GET", "/api/websockets/" + found.get("messages").at(0).get("id").asInt(), key).body(), "alpha", "read");
             Expect.equal(ask(server.port(), "GET", "/api/websockets/2", key).status(), 404, "no such message");
+        }));
+    }
+
+    private void lookingInto() {
+        Harness.test("a sample of tokens is analysed", () -> serving(null, folder(), (session, server) -> {
+            String key = key(server);
+            JsonValue report = JsonValue.parse(post(server, key, "/api/tokens", "{\"tokens\":[\"aaaa\",\"aaab\",\"aaaaaaaaaaaaaaa\"],\"deviation\":\"5\",\"pad\":\"0\"}").body());
+            Expect.isTrue(report.get("summary").asString().contains("tokens analysed : 2"), "the odd length is left out");
+            Expect.isTrue(report.get("summary").asString().contains("very poor"), "one bit is graded");
+            Expect.isTrue(report.get("characters").asString().contains("position    3 : 1.0000"), "one place differs, by a bit");
+            Expect.isTrue(report.get("bits").asString().contains("FIPS monobit") && report.get("bits").asString().contains("Spectral"), "the tests on bits");
+            for (String bad : new String[]{"", "{\"tokens\":[]}", "{\"tokens\":[\"a\"]}", "{\"tokens\":[\"a\",\"b\"],\"deviation\":\"x\"}", "{\"tokens\":[\"" + "a".repeat(9000) + "\",\"b\"]}"})
+                Expect.equal(post(server, key, "/api/tokens", bad).status(), 400, bad.length() > 80 ? "too long" : bad);
+        }));
+
+        Harness.test("the Locator finds text in what every tool sent", () -> serving(null, folder(), (session, server) -> {
+            String key = key(server);
+            for (String[] seen : new String[][]{{"proxy", "/a", "a <!-- hidden --> Needle"}, {"repeater", "/b", "nothing"}}) {
+                LogEntry e = new LogEntry(seen[0], new HttpService("shop.example", 80, false), new HttpMessage(("GET " + seen[1] + " HTTP/1.1\r\nHost: shop.example\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1)));
+                e.setResponse(new HttpMessage(("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n" + seen[2]).getBytes(StandardCharsets.ISO_8859_1)));
+                session.context().store().add(e);
+            }
+            String all = "&parts=requestHeaders,requestBody,responseHeaders,responseBody";
+            JsonValue found = JsonValue.parse(ask(server.port(), "GET", "/api/locate?q=needle" + all, key).body());
+            Expect.equal(found.get("found").asInt() + found.get("hits").at(0).get("entry").get("path").asString(), "1/a", "found in a response");
+            Expect.equal(JsonValue.parse(ask(server.port(), "GET", "/api/locate?q=needle&case=1" + all, key).body()).get("found").asInt(), 0, "by its case");
+            Expect.equal(JsonValue.parse(ask(server.port(), "GET", "/api/locate?q=needle&parts=requestHeaders", key).body()).get("found").asInt(), 0, "only where it was asked to look");
+            Expect.equal(JsonValue.parse(ask(server.port(), "GET", "/api/locate?q=needle&invert=1" + all, key).body()).get("hits").at(0).get("entry").get("tool").asString(), "repeater", "those without it");
+            Expect.isTrue(JsonValue.parse(ask(server.port(), "GET", "/api/locate?type=COMMENTS", key).body()).get("hits").at(0).get("preview").asString().contains("hidden"), "comments");
+            for (String bad : new String[]{"?q=", "?q=(&regex=1", "?type=COLOUR&q=a"}) Expect.equal(ask(server.port(), "GET", "/api/locate" + bad, key).status(), 400, bad);
+        }));
+
+        Harness.test("the Collaborator registers, makes addresses and lists who used them", () -> serving(null, folder(), (session, server) -> {
+            String key = key(server);
+            // A stand-in on this computer: a test registers with nobody else.
+            var standIn = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+            standIn.createContext("/", ex -> {
+                byte[] body = "{}".getBytes(StandardCharsets.UTF_8);
+                ex.sendResponseHeaders(200, body.length);
+                ex.getResponseBody().write(body);
+                ex.close();
+            });
+            var settings = session.context().settings();
+            settings.set("oast.server", "http://127.0.0.1:" + standIn.getAddress().getPort());
+            try {
+                Expect.equal(post(server, key, "/api/collaborator/address", "").status(), 400, "there is no address before it runs");
+                Expect.equal(post(server, key, "/api/collaborator/start", "").status(), 400, "nobody answers yet");
+                standIn.start();
+                Expect.equal(post(server, key, "/api/collaborator/start", "").status(), 200, "started");
+                String first = JsonValue.parse(post(server, key, "/api/collaborator/address", "").body()).get("address").asString();
+                String second = JsonValue.parse(post(server, key, "/api/collaborator/address", "").body()).get("address").asString();
+                Expect.isTrue(!first.isEmpty() && !first.equals(second), "each address is new");
+
+                var record = opensuite.oast.Collaborator.class.getDeclaredMethod("record", java.util.List.class);
+                record.setAccessible(true);
+                for (String who : new String[]{"192.0.2.1", "192.0.2.2"})
+                    record.invoke(session.context().collaborator(), java.util.List.of(new opensuite.oast.Interaction("dns", first, who, "", "asked by " + who, "", "A")));
+                JsonValue state = JsonValue.parse(ask(server.port(), "GET", "/api/collaborator", key).body());
+                Expect.isTrue(state.get("running").asBoolean(), "it runs");
+                JsonValue newest = state.get("interactions").at(0);
+                Expect.equal(newest.get("address").asString(), "192.0.2.2", "newest first");
+                Expect.equal(ask(server.port(), "GET", "/api/collaborator/" + newest.get("id").asInt() + "/request", key).body(), "asked by 192.0.2.2", "read");
+                Expect.equal(post(server, key, "/api/collaborator/clear", "").status(), 200, "cleared");
+                Expect.equal(ask(server.port(), "GET", "/api/collaborator/" + newest.get("id").asInt() + "/request", key).status(), 404, "and gone");
+                Expect.equal(post(server, key, "/api/collaborator/stop", "").status(), 200, "stopped");
+                Expect.isTrue(!JsonValue.parse(ask(server.port(), "GET", "/api/collaborator", key).body()).get("running").asBoolean(), "it says so");
+                Expect.equal(post(server, key, "/api/collaborator/dance", "").status(), 404, "nothing it can do");
+            } finally {
+                standIn.stop(0);
+                settings.set("oast.server", "");
+            }
         }));
     }
 

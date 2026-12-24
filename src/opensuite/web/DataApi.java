@@ -5,17 +5,20 @@ import opensuite.core.Bytes;
 import opensuite.core.Json;
 import opensuite.core.JsonValue;
 import opensuite.decoder.Transforms;
+import opensuite.sequencer.TokenAnalysis;
 
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.stream.Collectors;
 
-/** The Decoder and the Comparer. Both are asked with everything they need and keep nothing. Data crosses as Base64. */
+/** The Decoder, the Comparer and the Sequencer. They are asked with everything they need and keep nothing. Data crosses as Base64. */
 final class DataApi {
 
-    private static final int MOST_STEPS = 50;
+    private static final int MOST_STEPS = 50, MOST_TOKENS = 100_000, MOST_TOKEN_BYTES = 8192, MOST_SAMPLE_BYTES = 64 * 1024 * 1024;
 
     private DataApi() {}
 
@@ -69,6 +72,27 @@ final class DataApi {
     }
 
     private static String base64(byte[] data) { return "\"" + Base64.getEncoder().encodeToString(data) + "\""; }
+
+    /** How random the tokens are: the three pages of the desktop's analysis. */
+    static String tokens(String json) {
+        JsonValue in = Wire.object(json);
+        List<JsonValue> given = Wire.list(in, "tokens");
+        if (given.size() > MOST_TOKENS) throw new IllegalArgumentException("There can be at most " + MOST_TOKENS + " tokens.");
+        String within = Wire.text(in, "deviation").strip();
+        if (!within.matches("\\d{0,6}")) throw new IllegalArgumentException("Write how far a length may be off as a whole number.");
+        // A character for each byte, which is what the tests on bits take.
+        List<String> tokens = given.stream().map(t -> Bytes.str(t.asString().getBytes(java.nio.charset.StandardCharsets.UTF_8))).filter(t -> !t.isEmpty()).toList();
+        if (tokens.stream().anyMatch(t -> t.length() > MOST_TOKEN_BYTES)) throw new IllegalArgumentException("A token has at most " + MOST_TOKEN_BYTES + " characters.");
+        // Short ones are padded to the longest, so one long token can make a big sample of many short ones.
+        long longest = tokens.stream().mapToInt(String::length).max().orElse(0);
+        if (longest * tokens.size() > MOST_SAMPLE_BYTES) throw new IllegalArgumentException("These are too many tokens of this length to analyse at once.");
+        List<String> sample = TokenAnalysis.prepare(tokens, Wire.flag(in, "base64"), within.isEmpty() ? -1 : Integer.parseInt(within),
+                !Wire.flag(in, "padEnd"), TokenAnalysis.padChar(Wire.text(in, "pad")));
+        if (sample.size() < 2) throw new IllegalArgumentException("The analysis needs at least two tokens, and is worth more with thousands.");
+        Set<TokenAnalysis.Test> all = EnumSet.allOf(TokenAnalysis.Test.class);
+        return "{\"summary\":" + Json.quote(TokenAnalysis.summary(sample, "manual load analysis")) + ",\"characters\":" + Json.quote(TokenAnalysis.characters(sample, all))
+                + ",\"bits\":" + Json.quote(TokenAnalysis.bits(sample, all)) + "}";
+    }
 
     private static JsonValue part(JsonValue in, String name) {
         JsonValue v = in.get(name);

@@ -657,3 +657,81 @@ export async function getWebSockets(text: string, signal?: AbortSignal): Promise
 export async function getWebSocketMessage(id: number, full: boolean, signal?: AbortSignal): Promise<Message> {
   return message(await get(`/api/websockets/${id}${full ? '?full=1' : ''}`, signal))
 }
+
+export interface TokenReport {
+  summary: string
+  characters: string
+  bits: string
+}
+
+export interface TokenOptions {
+  base64: boolean
+  /** How far a token's length may be from the usual; empty keeps all. */
+  deviation: string
+  padEnd: boolean
+  pad: string
+}
+
+export async function analyseTokens(tokens: string[], options: TokenOptions): Promise<TokenReport> {
+  return (await ask('/api/tokens', { method: 'POST', body: JSON.stringify({ tokens, ...options }) })).json()
+}
+
+export interface Interaction {
+  id: number
+  time: number
+  protocol: string
+  /** Of a DNS lookup. */
+  queryType: string
+  /** The address that was used, with what was put before it. */
+  payload: string
+  /** Who used it. */
+  address: string
+}
+
+export interface Collaborator {
+  running: boolean
+  status: string
+  server: string
+  total: number
+  interactions: Interaction[]
+}
+
+export async function getCollaborator(signal?: AbortSignal): Promise<Collaborator> {
+  return (await get('/api/collaborator', signal)).json()
+}
+
+export async function getInteraction(id: number, side: Side, full: boolean, signal?: AbortSignal): Promise<Message> {
+  return message(await get(`/api/collaborator/${id}/${side}${full ? '?full=1' : ''}`, signal))
+}
+
+/** Gives the new address when one was asked for. */
+export async function askCollaborator(what: 'start' | 'stop' | 'poll' | 'clear' | 'address'): Promise<string> {
+  const response = await ask(`/api/collaborator/${what}`, { method: 'POST' })
+  return ((await response.json()) as { address: string }).address
+}
+
+export type LocateType = 'TEXT' | 'COMMENTS' | 'SCRIPTS' | 'REFERENCES' | 'PARAMETERS'
+export type MessagePart = 'requestHeaders' | 'requestBody' | 'responseHeaders' | 'responseBody'
+
+export interface LocateWanted {
+  type: LocateType
+  text: string
+  regex: boolean
+  matchCase: boolean
+  invert: boolean
+  inScope: boolean
+  parts: MessagePart[]
+}
+
+export interface Located {
+  found: number
+  /** The search ended before it saw everything. */
+  stopped: boolean
+  hits: { count: number; preview: string; entry: Entry }[]
+}
+
+export async function locate({ type, text, regex, matchCase, invert, inScope, parts }: LocateWanted, signal?: AbortSignal): Promise<Located> {
+  const flag = (on: boolean) => (on ? '1' : '0')
+  const query = { type, q: text, regex: flag(regex), case: flag(matchCase), invert: flag(invert), inScope: flag(inScope), parts: parts.join(',') }
+  return (await get(`/api/locate?${new URLSearchParams(query)}`, signal)).json()
+}

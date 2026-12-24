@@ -309,3 +309,10 @@ mark { background: color-mix(in srgb, var(--warn) 35%, transparent); }
 .history .kind { width: 110px; }
 .tabs .group { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px; border: 1px solid; border-radius: 6px; }
 .tabs .fold { border: 0; background: none; }
+.page > main.halves { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.halves > :last-child { border-left: 1px solid var(--line); }
+.halves .editor { flex: 1; min-height: 0; margin: 0; padding: 10px 14px; border: 0; border-top: 1px solid var(--line); border-radius: 0; font-family: var(--mono); resize: none; }
+.report { flex: 1; min-height: 0; margin: 0; padding: 10px 14px; overflow: auto; font-family: var(--mono); }
+.wraps { flex-wrap: wrap; }
+.addresses { margin: 0; padding: 8px 14px; list-style: none; border-bottom: 1px solid var(--line); }
+.addresses li { padding: 2px 0; }
