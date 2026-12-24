@@ -23,6 +23,7 @@ public final class McpService {
     private final Agents agents;
     private McpServer server;
     private volatile String problem = "";
+    private volatile McpServer.ToolAuthorizer asker = McpService::askFirst;
     private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
 
     public McpService(SuiteContext ctx) {
@@ -33,6 +34,9 @@ public final class McpService {
     }
 
     public Agents agents() { return agents; }
+
+    /** Ask the person in another way than with a window. It is asked on the call's own thread, which waits for the answer. */
+    public void setAsker(McpServer.ToolAuthorizer a) { asker = a; }
 
     /** Told when the server starts or stops. */
     public void addListener(Runnable r) { listeners.add(r); }
@@ -72,7 +76,7 @@ public final class McpService {
             if (want && server == null) {
                 try {
                     server = new McpServer(ctx, port, agents);
-                    server.setToolCallAuthorizer((agent, tool, detail) -> askFirst(agent, tool, detail));
+                    server.setToolCallAuthorizer((agent, tool, detail) -> asker.allow(agent, tool, detail));
                     ctx.alert("mcp", "the MCP server is listening on " + server.endpoint());
                 } catch (IOException | RuntimeException e) {
                     problem = String.valueOf(e.getMessage());

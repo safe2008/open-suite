@@ -901,6 +901,7 @@ public final class McpServer implements AutoCloseable {
 
     private String createRepeater(JsonValue arguments) {
         int id = requiredInteger(arguments, "id", 1);
+        if (!context.hasSink("repeater")) return notHere("repeater");
         for (var entry : context.store().all()) {
             if (entry.number() != id) continue;
             var request = entry.request();
@@ -914,9 +915,15 @@ public final class McpServer implements AutoCloseable {
     /** A request to open or send: where, what, and the name a tab for it is given. */
     private record Target(opensuite.core.HttpService service, opensuite.core.HttpMessage request, String caption) {}
 
+    /** Said instead of "queued" when there is no tool to take the request. */
+    private static String notHere(String tool) {
+        return toolError("Requests cannot be opened in " + (tool.equals("intruder") ? "Intruder" : "Repeater") + " in this session.");
+    }
+
     /** Open the supplied request, unsent, in the named tool ("repeater" or "intruder"). */
     private String createDraft(JsonValue arguments, String tool) {
         Target t = http1Target(arguments);
+        if (!context.hasSink(tool)) return notHere(tool);
         context.sendTo(tool, t.service(), t.request(), null, t.caption());
         return toolResult("{\"status\":\"queued\",\"target\":" + Json.quote(t.service().url()) + "}");
     }
@@ -974,6 +981,7 @@ public final class McpServer implements AutoCloseable {
 
     private String createRepeaterHttp2Tab(JsonValue arguments) {
         Target t = http2Target(arguments);
+        if (!context.hasSink("repeater")) return notHere("repeater");
         context.sendTo("repeater", t.service(), t.request(), null, t.caption(), opensuite.core.HttpMode.HTTP_2);
         return toolResult("{\"status\":\"queued\",\"target\":" + Json.quote(t.service().url()) + ",\"mode\":\"HTTP/2\"}");
     }

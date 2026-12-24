@@ -487,10 +487,13 @@ public final class ExtensionLoader {
     // ---- the list between runs ----
 
     /** One line of the list. */
-    private record Saved(String type, File file, boolean autoReload) {}
+    public record Saved(String type, File file, boolean autoReload) {}
 
     /** The list as it was left: type, file and whether it loads again, one per line. */
-    private List<Saved> readList() {
+    private List<Saved> readList() { return saved(listFile); }
+
+    /** The extensions a list names, without loading any. */
+    public static List<Saved> saved(Path listFile) {
         List<Saved> out = new ArrayList<>();
         if (listFile == null || !Files.isRegularFile(listFile)) return out;
         try {
