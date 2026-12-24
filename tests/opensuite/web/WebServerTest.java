@@ -110,6 +110,7 @@ public final class WebServerTest {
         tasks();
         data();
         attacks();
+        proxyRules();
         frame();
         options();
     }
@@ -694,6 +695,68 @@ public final class WebServerTest {
                 Expect.isTrue(asked.size() == then && then < 50_000, "nothing more is sent");
             } finally { site.stop(0); }
         }));
+    }
+
+    private void proxyRules() {
+        Harness.test("the proxy's rules are listed, replaced and checked", () -> serving(null, folder(), (session, server) -> {
+            String key = key(server);
+            JsonValue before = JsonValue.parse(ask(server.port(), "GET", "/api/proxy", key).body());
+            Expect.equal(before.get("request").asArray().size(), 4, "the desktop's own rules");
+            Expect.isTrue(before.get("responseItems").asArray().size() > before.get("requestItems").asArray().size(), "what a rule can be made of");
+            String rule = "{\"enabled\":true,\"op\":\"or\",\"item\":\"URL\",\"relationship\":\"matches\",\"condition\":\"shop\"}";
+            Expect.equal(post(server, key, "/api/proxy/rules/request", "{\"rules\":[" + rule + "]}").status(), 200, "replaced");
+            Expect.equal(session.proxy().requestRules.size() + session.proxy().requestRules.get(0).condition, "1shop", "only the new one is left");
+            String match = "{\"enabled\":true,\"type\":\"request header\",\"match\":\"^X-A.*$\",\"replace\":\"X-A: \u00e9\",\"comment\":\"c\",\"literal\":false}";
+            Expect.equal(post(server, key, "/api/proxy/rules/match", "{\"rules\":[" + match.replace("\u00e9", "2") + "]}").status(), 200, "a header rule");
+            Expect.equal(session.proxy().matchReplace.get(0).replace, "X-A: 2", "is in use");
+
+            for (String bad : new String[]{rule.replace("shop", "("), rule.replace("shop", " "), rule.replace("URL", "colour"), rule.replace("\"or\"", "\"xor\""),
+                    rule.replace("matches", "is https"), "1"})
+                Expect.equal(post(server, key, "/api/proxy/rules/request", "{\"rules\":[" + rule + "," + bad + "]}").status(), 400, bad);
+            Expect.equal(session.proxy().requestRules.size(), 1, "a list with a bad rule changes nothing");
+            for (String bad : new String[]{match.replace("^X-A.*$", "("), match.replace("request header", "request body").replace("^X-A.*$", ""), match.replace("request header", "to server")})
+                Expect.equal(post(server, key, "/api/proxy/rules/match", "{\"rules\":[" + bad + "]}").status(), 400, bad);
+        }));
+
+        Harness.test("listeners are added, stopped, started and removed", () -> serving(null, folder(), (session, server) -> {
+            String key = key(server);
+            int port;
+            try (var probe = new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())) {
+                port = probe.getLocalPort();
+                int count = session.proxy().listeners().size();
+                Expect.equal(post(server, key, "/api/proxy/listeners?port=" + port, "").status(), 400, "the port is taken");
+                Expect.equal(session.proxy().listeners().size(), count, "and no listener is added");
+            }
+            Expect.equal(post(server, key, "/api/proxy/listeners?port=" + port, "").status(), 200, "added");
+            Expect.isTrue(listens(port), "it listens");
+            Expect.equal(session.proxy().listeners().get(1).bindHost(), "127.0.0.1", "to this computer only");
+            Expect.equal(post(server, key, "/api/proxy/listeners?port=" + port, "").status(), 400, "not twice");
+            Expect.equal(post(server, key, "/api/proxy/listeners/" + port + "/stop", "").status(), 200, "stopped");
+            Expect.isTrue(!listens(port), "nothing listens");
+            Expect.equal(post(server, key, "/api/proxy/listeners/" + port + "/start", "").status(), 200, "started");
+            Expect.isTrue(listens(port), "it listens again");
+            Expect.equal(post(server, key, "/api/proxy/listeners/" + port + "/remove", "").status(), 200, "removed");
+            Expect.equal(post(server, key, "/api/proxy/listeners/" + port + "/start", "").status(), 409, "and gone");
+            for (String bad : new String[]{"", "0", "65536", "x"}) Expect.equal(post(server, key, "/api/proxy/listeners?port=" + bad, "").status(), 400, bad);
+        }));
+
+        Harness.test("WebSocket messages are listed newest first, found and read", () -> serving(null, folder(), (session, server) -> {
+            String key = key(server);
+            for (String text : new String[]{"alpha", "beta"})
+                session.context().wsStore().add(new opensuite.core.WebSocketMessage(3, "shop.example", opensuite.core.WebSocketMessage.Direction.C2S,
+                        opensuite.core.WebSocketMessage.Op.TEXT, text.getBytes(StandardCharsets.UTF_8), false));
+            JsonValue all = JsonValue.parse(ask(server.port(), "GET", "/api/websockets", key).body());
+            Expect.equal(all.get("messages").at(0).get("preview").asString(), "beta", "newest first");
+            JsonValue found = JsonValue.parse(ask(server.port(), "GET", "/api/websockets?q=ALPHA", key).body());
+            Expect.equal(found.get("matched").asInt() + "/" + found.get("total").asInt(), "1/2", "found by its text");
+            Expect.equal(ask(server.port(), "GET", "/api/websockets/" + found.get("messages").at(0).get("id").asInt(), key).body(), "alpha", "read");
+            Expect.equal(ask(server.port(), "GET", "/api/websockets/2", key).status(), 404, "no such message");
+        }));
+    }
+
+    private static boolean listens(int port) {
+        try (var s = new java.net.Socket(java.net.InetAddress.getLoopbackAddress(), port)) { return true; }
+        catch (java.io.IOException e) { return false; }
     }
 
     private void frame() {

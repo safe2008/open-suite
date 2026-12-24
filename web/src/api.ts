@@ -549,3 +549,93 @@ export async function startAttack({ target, type, request, sets }: AttackWanted)
   const response = await ask('/api/attacks', { method: 'POST', body })
   return ((await response.json()) as { id: number }).id
 }
+
+export interface Listener {
+  port: number
+  address: string
+  running: boolean
+}
+
+export interface InterceptRule {
+  enabled: boolean
+  op: 'and' | 'or'
+  item: string
+  relationship: string
+  condition: string
+}
+
+export interface MatchRule {
+  enabled: boolean
+  type: string
+  match: string
+  replace: string
+  comment: string
+  /** Match the text itself and not as a regular expression. */
+  literal: boolean
+}
+
+export interface RuleItem {
+  item: string
+  /** Whether it is compared with something written. */
+  condition: boolean
+  relationships: string[]
+}
+
+export interface RuleType {
+  value: string
+  label: string
+}
+
+export interface ProxyRules {
+  listeners: Listener[]
+  request: InterceptRule[]
+  response: InterceptRule[]
+  match: MatchRule[]
+  websocket: MatchRule[]
+  requestItems: RuleItem[]
+  responseItems: RuleItem[]
+  matchTypes: RuleType[]
+  websocketTypes: RuleType[]
+}
+
+export async function getProxyRules(signal?: AbortSignal): Promise<ProxyRules> {
+  return (await get('/api/proxy', signal)).json()
+}
+
+export async function setProxyRules(kind: 'request' | 'response' | 'match' | 'websocket', rules: readonly (InterceptRule | MatchRule)[]): Promise<void> {
+  await ask(`/api/proxy/rules/${kind}`, { method: 'POST', body: JSON.stringify({ rules }) })
+}
+
+export async function addListener(port: string, all: boolean): Promise<void> {
+  await ask(`/api/proxy/listeners?${new URLSearchParams({ port, all: all ? '1' : '0' })}`, { method: 'POST' })
+}
+
+export async function changeListener(port: number, what: 'start' | 'stop' | 'remove'): Promise<void> {
+  await ask(`/api/proxy/listeners/${port}/${what}`, { method: 'POST' })
+}
+
+export interface WebSocketRow {
+  id: number
+  connection: number
+  url: string
+  toServer: boolean
+  kind: string
+  edited: boolean
+  length: number
+  time: number
+  preview: string
+}
+
+export interface WebSocketHistory {
+  total: number
+  matched: number
+  messages: WebSocketRow[]
+}
+
+export async function getWebSockets(text: string, signal?: AbortSignal): Promise<WebSocketHistory> {
+  return (await get(`/api/websockets?${new URLSearchParams({ q: text })}`, signal)).json()
+}
+
+export async function getWebSocketMessage(id: number, full: boolean, signal?: AbortSignal): Promise<Message> {
+  return message(await get(`/api/websockets/${id}${full ? '?full=1' : ''}`, signal))
+}

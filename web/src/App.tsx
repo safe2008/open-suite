@@ -12,6 +12,8 @@ import type { Connection } from './events'
 import { MenuBar } from './MenuBar'
 import { menus } from './menus'
 import { OrganizerPage } from './OrganizerPage'
+import { MatchReplacePage, ProxySettingsPage } from './ProxyRules'
+import { WebSocketsPage } from './WebSocketsPage'
 import { Page } from './Page'
 import { RepeaterPage } from './RepeaterPage'
 import { StatusBar } from './StatusBar'
@@ -22,7 +24,7 @@ import { TOOLS, usePlace, viewOf, viewsOf } from './tools'
 const NOTHING_HELD: Intercept = { enabled: false, requests: true, responses: false, held: [] }
 const NO_TABS: Repeater = { tabs: [], webSocketTabs: 0 }
 /** What has a page. Everything else says that it has none yet. */
-const BUILT: readonly string[] = ['Dashboard', 'Intruder', 'Decoder', 'Comparer', 'Repeater', 'Logger', 'Organizer', 'Intercept', 'HTTP history', 'Site map', 'Scope']
+const BUILT: readonly string[] = ['Dashboard', 'Intruder', 'Decoder', 'Comparer', 'Repeater', 'Logger', 'Organizer', 'Intercept', 'HTTP history', 'WebSockets history', 'Match and replace', 'Proxy settings', 'Site map', 'Scope']
 
 export function App() {
   const [place, go] = usePlace()
@@ -106,6 +108,15 @@ export function App() {
       </Page>
       <Page shown={view === 'Intercept'}>
         <InterceptPage intercept={intercept} problem={problem} />
+      </Page>
+      <Page shown={view === 'WebSockets history'}>
+        <WebSocketsPage live={live} />
+      </Page>
+      <Page shown={view === 'Match and replace'}>
+        <MatchReplacePage live={live} />
+      </Page>
+      <Page shown={view === 'Proxy settings'}>
+        <ProxySettingsPage live={live} />
       </Page>
       <Page shown={view === 'Site map' || view === 'Scope'}>
         <TargetPage live={live} scopeShown={view === 'Scope'} onRepeat={repeat} />

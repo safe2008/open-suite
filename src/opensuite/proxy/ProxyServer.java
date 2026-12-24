@@ -38,7 +38,7 @@ public class ProxyServer {
     private final Semaphore connections = new Semaphore(MAX_CONNECTIONS);
     private static final ThreadFactory CONNECTION_THREADS = Thread.ofVirtual().name("proxy-conn-", 0).factory();
 
-    private final List<ProxyListener> listeners = new ArrayList<>();
+    private final List<ProxyListener> listeners = new java.util.concurrent.CopyOnWriteArrayList<>();
     private final Map<Integer, ServerSocket> sockets = new ConcurrentHashMap<>();
 
     // Settings surfaced in the options tab.
@@ -96,9 +96,9 @@ public class ProxyServer {
         return sb.toString();
     }
 
-    public final List<ProxyRule> requestRules = new ArrayList<>();
-    public final List<ProxyRule> responseRules = new ArrayList<>();
-    public final List<MatchReplaceRule> matchReplace = new ArrayList<>(MatchReplaceRule.defaults());
+    public final List<ProxyRule> requestRules = new java.util.concurrent.CopyOnWriteArrayList<>();
+    public final List<ProxyRule> responseRules = new java.util.concurrent.CopyOnWriteArrayList<>();
+    public final List<MatchReplaceRule> matchReplace = new java.util.concurrent.CopyOnWriteArrayList<>(MatchReplaceRule.defaults());
     public final List<MatchReplaceRule> wsMatchReplace = new java.util.concurrent.CopyOnWriteArrayList<>();
     /** Apply the HTTP / WebSocket rules only to traffic that is in the target scope. */
     public volatile boolean matchReplaceInScopeOnly, wsMatchReplaceInScopeOnly;

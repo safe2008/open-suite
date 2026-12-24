@@ -30,7 +30,7 @@ finishes it, with its tests. The main features of every tool come first, in this
 - [x] Decoder: chained encoding, decoding and hashing
 - [x] Comparer: word and byte differences
 - [x] Intruder: four attack types, simple list and number payloads, results
-- [ ] Proxy: WebSocket history, intercept rules, match and replace, listeners
+- [x] Proxy: WebSocket history, intercept rules, match and replace, listeners
 - [ ] Repeater: send history, tab groups
 - [ ] Sequencer: token analysis
 - [ ] Collaborator: generate addresses, poll for interactions

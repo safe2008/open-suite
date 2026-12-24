@@ -9,6 +9,7 @@ import opensuite.core.Json;
 import opensuite.core.LogEntry;
 import opensuite.core.ScanTask;
 import opensuite.core.SuiteContext;
+import opensuite.core.WebSocketStore;
 import opensuite.organizer.OrganizerItem;
 import opensuite.repeater.RepeaterSession;
 import opensuite.web.Changes.Topic;
@@ -72,6 +73,10 @@ import java.util.regex.Pattern;
  *                                      POST /api/decoder/smart names the decodes the data in the body needs
  * POST /api/compare                    the differences of two pieces of data
  * POST /api/issue?key=&amp;false=        mark an issue as a false positive, or as real again
+ * GET /api/proxy                       the proxy's listeners and rules, and what a rule can be made of
+ * POST /api/proxy/rules/{kind}         put the rules in the body in place of the request, response, match or websocket rules
+ * POST /api/proxy/listeners?port=&amp;all=  add a listener; /{port}/{start|stop|remove}
+ * GET /api/websockets?q=               the WebSocket messages, newest first; /{id} is what one carried
  * GET /api/attacks                     Intruder's attacks; /{id}?sort=&amp;down=&amp;q= is the results of one and
  *                                      /{id}/{number}/{request|response} one side of an exchange
  * POST /api/attacks                    start the attack in the body; /{id}/{pause|resume|stop|remove}
@@ -92,6 +97,9 @@ public final class WebServer implements AutoCloseable {
     private static final Pattern RELEASE = Pattern.compile("/api/intercept/(\\d{1,18}|all)/(forward|drop)");
     private static final Pattern NODE = Pattern.compile("/api/sitemap/(\\d{1,18})/(items|issues|scope)");
     private static final Pattern KEPT = Pattern.compile("/api/organizer/(\\d{1,18})/([a-z]+)");
+    private static final Pattern LISTENER = Pattern.compile("/api/proxy/listeners/(\\d{1,5})/([a-z]+)");
+    private static final Pattern PROXY_RULES = Pattern.compile("/api/proxy/rules/([a-z]+)");
+    private static final Pattern MESSAGE = Pattern.compile("/api/websockets/(\\d{1,9})");
     private static final Pattern ATTACK = Pattern.compile("/api/attacks/(\\d{1,18})(?:/([a-z]+))?");
     private static final Pattern RESULT = Pattern.compile("/api/attacks/(\\d{1,18})/(\\d{1,9})/(request|response)");
     private static final Pattern TASK = Pattern.compile("/api/tasks/(\\d{1,9})(?:/([a-z]+))?");
@@ -116,8 +124,10 @@ public final class WebServer implements AutoCloseable {
     private final OrganizerApi organizer;
     private final TasksApi tasks;
     private final AttacksApi attacks;
+    private final ProxyApi proxy;
     private final Changes changes = new Changes();
     private final SuiteContext.ScopeListener scopeChanged = () -> { changes.changed(Topic.SCOPE); changes.changed(Topic.SITEMAP); };
+    private final WebSocketStore.Listener messageSeen = m -> changes.changed(Topic.WEBSOCKETS);
     private final SuiteContext.TaskListener taskChanged = t -> changes.changed(Topic.TASKS);
     private final SuiteContext.AlertListener eventLogged = a -> changes.changed(Topic.EVENTLOG);
     private final Semaphore streams = new Semaphore(MOST_STREAMS);
@@ -143,6 +153,8 @@ public final class WebServer implements AutoCloseable {
         session.siteMap().onChange(() -> changes.changed(Topic.SITEMAP));
         session.context().addScopeListener(scopeChanged);
         this.tasks = new TasksApi(session);
+        this.proxy = new ProxyApi(session.proxy(), session.context().wsStore(), () -> changes.changed(Topic.PROXY));
+        session.context().wsStore().addListener(messageSeen);
         this.attacks = new AttacksApi(session.context(), () -> changes.changed(Topic.ATTACKS));
         session.context().addTaskListener(taskChanged);
         this.organizer = new OrganizerApi(session.context().organizer());
@@ -169,6 +181,7 @@ public final class WebServer implements AutoCloseable {
         session.context().removeScopeListener(scopeChanged);
         session.context().removeTaskListener(taskChanged);
         attacks.close();
+        session.context().wsStore().removeListener(messageSeen);
         server.stop(0);
         threads.shutdownNow();
     }
@@ -233,6 +246,23 @@ public final class WebServer implements AutoCloseable {
         if (path.equals("/api/issue")) {
             if (suite.setFalsePositive(query.getOrDefault("key", ""), flag(query, "false"))) send(ex, 200, JSON, bytes("{}"));
             else error(ex, 409, "This issue was removed.");
+            return;
+        }
+        Matcher listener = LISTENER.matcher(path), rules = PROXY_RULES.matcher(path);
+        if (path.equals("/api/proxy/listeners")) {
+            Map<String, String> q = query(ex);
+            String port = q.getOrDefault("port", "").strip();
+            proxy.addListener(port.matches("\\d{1,5}") ? Integer.parseInt(port) : 0, "1".equals(q.get("all")));
+            send(ex, 200, JSON, bytes("{}"));
+            return;
+        }
+        if (listener.matches()) {
+            if (proxy.changeListener(Integer.parseInt(listener.group(1)), listener.group(2))) send(ex, 200, JSON, bytes("{}"));
+            else error(ex, 409, "This listener was removed.");
+            return;
+        }
+        if (rules.matches() && proxy.setRules(rules.group(1), new String(edited(ex), StandardCharsets.UTF_8))) {
+            send(ex, 200, JSON, bytes("{}"));
             return;
         }
         Matcher attack = ATTACK.matcher(path);
@@ -372,6 +402,13 @@ public final class WebServer implements AutoCloseable {
             }
             return;
         }
+        Matcher frame = MESSAGE.matcher(path);
+        if (frame.matches()) {
+            Optional<byte[]> found = proxy.webSocketMessage(Integer.parseInt(frame.group(1)));
+            if (found.isEmpty()) error(ex, 404, "There is no such message.");
+            else captured(ex, found.get(), "websocket-message");
+            return;
+        }
         Matcher attack = ATTACK.matcher(path), result = RESULT.matcher(path);
         if (attack.matches() && attack.group(2) == null) {
             Optional<String> found = attacks.results(Long.parseLong(attack.group(1)), query(ex));
@@ -424,6 +461,8 @@ public final class WebServer implements AutoCloseable {
                 Map<String, String> query = query(ex);
                 send(ex, 200, JSON, bytes(target.tree(query.getOrDefault("open", ""), flag(query, "inScope"))));
             }
+            case "/api/proxy" -> send(ex, 200, JSON, bytes(proxy.json()));
+            case "/api/websockets" -> send(ex, 200, JSON, bytes(proxy.webSockets(query(ex).get("q"))));
             case "/api/attacks" -> send(ex, 200, JSON, bytes(attacks.list()));
             case "/api/tasks" -> send(ex, 200, JSON, bytes(tasks.list()));
             case "/api/decoder" -> send(ex, 200, JSON, bytes(DataApi.transforms()));

@@ -2,7 +2,8 @@ import { expect, test, type Page } from '@playwright/test'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import http from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { createHash } from 'node:crypto'
+import net, { type AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
@@ -440,4 +441,98 @@ test('a request is marked and attacked with a list of payloads', async ({ page }
   await expect(page.getByRole('region', { name: 'Response' }).last()).toContainText('page /item/green')
   await expect(page.getByRole('region', { name: 'Request' }).last()).toHaveText(/GET \/item\/green HTTP\/1\.1\s+Host: \S+\s+Connection: close\s*$/)
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-attack.png') })
+})
+
+/** Opens a WebSocket through the proxy, says one short thing and gives what came back. */
+function talk(proxyPort: number, text: string): Promise<string> {
+  const { port } = site.address() as AddressInfo
+  return new Promise((done, fail) => {
+    const socket = net.connect(proxyPort, '127.0.0.1', () =>
+      socket.write(
+        `GET http://127.0.0.1:${port}/talk HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n`,
+      ),
+    )
+    let got = Buffer.alloc(0)
+    let asked = false
+    socket.on('error', fail).on('data', (d) => {
+      got = Buffer.concat([got, d])
+      const head = got.indexOf('\r\n\r\n')
+      if (head < 0) return
+      if (!asked) {
+        asked = true
+        // A mask of zeros leaves the text as it is.
+        socket.write(Buffer.concat([Buffer.from([0x81, 0x80 | text.length, 0, 0, 0, 0]), Buffer.from(text)]))
+      }
+      const frame = got.subarray(head + 4)
+      if (frame.length < 2 || frame.length < 2 + frame[1]) return
+      done(frame.subarray(2, 2 + frame[1]).toString())
+      socket.destroy()
+    })
+  })
+}
+
+test('the proxy follows its rules and listeners, and shows WebSocket messages', async ({ page }) => {
+  const { link, proxyPort } = await start()
+  // The site answers each message with the same text after "heard ".
+  const upgraded = (req: http.IncomingMessage, socket: import('node:stream').Duplex) => {
+    const accept = createHash('sha1').update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64')
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`)
+    socket.on('error', () => {}).once('data', (d: Buffer) => {
+      const [mask, text] = [d.subarray(2, 6), d.subarray(6)]
+      const heard = Buffer.concat([Buffer.from('heard '), text.map((b, i) => b ^ mask[i % 4])])
+      socket.write(Buffer.concat([Buffer.from([0x81, heard.length]), heard]))
+    })
+  }
+  site.on('upgrade', upgraded)
+  try {
+    await page.goto(link)
+    await page.getByRole('button', { name: 'Match and replace', exact: true }).click()
+    const rules = page.getByRole('region', { name: 'WebSocket match and replace rules' })
+    await rules.getByRole('button', { name: 'Add rule' }).click()
+    await rules.getByRole('button', { name: 'Save rule' }).click()
+    await expect(rules.getByRole('alert')).toContainText('Write what to match')
+    await rules.getByRole('textbox', { name: 'Match', exact: true }).fill('red')
+    await rules.getByRole('textbox', { name: 'Replace' }).fill('blue')
+    await rules.getByLabel('Item').selectOption('Client to server')
+    await rules.getByRole('button', { name: 'Save rule' }).click()
+    await expect(rules.locator('tbody tr')).toHaveCount(1)
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-rules.png') })
+    expect(await talk(proxyPort, 'red car')).toBe('heard blue car')
+
+    await page.getByRole('button', { name: 'WebSockets history' }).click()
+    const messages = page.locator('tbody tr:visible')
+    await expect(messages).toHaveText([/To client.*heard blue car/, /To server.*edited.*blue car/])
+    await messages.first().click()
+    await expect(page.getByRole('region', { name: 'Message' }).last()).toContainText('heard blue car')
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-websockets.png') })
+
+    await page.getByRole('button', { name: 'Proxy settings' }).click()
+    const listeners = page.getByRole('region', { name: 'Proxy listeners' })
+    const second = await freePort()
+    await listeners.getByLabel('Port').fill(String(second))
+    await listeners.getByRole('button', { name: 'Add listener' }).click()
+    await expect(listeners.getByRole('listitem')).toHaveCount(2)
+    expect(await visit(second, '/second')).toContain('page /second')
+    await listeners.getByLabel(`127.0.0.1:${second}`, { exact: true }).click()
+    await expect(listeners.getByRole('listitem').last()).toContainText('Stopped')
+    await expect(visit(second, '/second')).rejects.toThrow()
+
+    // Only what this rule names is held.
+    const held = page.getByRole('region', { name: 'Request interception rules' })
+    await held.getByRole('button', { name: 'Edit rule 1' }).click()
+    await held.getByLabel('Match type').selectOption('URL')
+    await held.getByLabel('Condition').fill('/stop')
+    await held.getByRole('button', { name: 'Save rule' }).click()
+    await expect(held.locator('tbody tr').first()).toContainText('/stop')
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-proxysettings.png') })
+    await page.getByRole('button', { name: /^Intercept( |$)/ }).click()
+    await page.getByRole('button', { name: /intercept is off/i }).click()
+    expect(await visit(proxyPort, '/go')).toContain('page /go')
+    const stopped = visit(proxyPort, '/stop')
+    await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveValue(/^GET \/stop/)
+    await page.getByRole('button', { name: 'Forward', exact: true }).click()
+    expect(await stopped).toContain('page /stop')
+  } finally {
+    site.off('upgrade', upgraded)
+  }
 })
