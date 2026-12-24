@@ -49,21 +49,14 @@ public class DashboardTool implements ToolModule {
     private static final Color FINISHED_GREEN = Theme.OK;
 
     private SuiteContext ctx;
-    /** The shared ZAP scan engine (same instance the passive-rules tab uses). */
-    private opensuite.engine.ZapEngine zapEngine() {
-        return opensuite.engine.ZapEngine.shared();
-    }
-
     private final JPanel root = new JPanel(new BorderLayout());
 
     // ---- left ----
     private final JPanel taskList = new JPanel();
     private JTextField searchField;
     private final Map<ScanTask, TaskCard> cards = new IdentityHashMap<>();
-    /** Re-run action per task, so "Scan again" relaunches the original scan. */
-    private final Map<ScanTask, Runnable> rerun = new IdentityHashMap<>();
-    // The engine settings each scan ran with, for "View configuration".
-    private final Map<ScanTask, opensuite.engine.ScanConfig> taskConfigs = new IdentityHashMap<>();
+    /** Starts the scans, and knows what each was started with. */
+    private opensuite.engine.ScanRunner scans;
     // Tasks whose finish has already triggered a project save.
     private final java.util.Set<ScanTask> savedOnFinish =
             java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
@@ -174,13 +167,13 @@ public class DashboardTool implements ToolModule {
 
     @Override public Tab[] tabs() { return new Tab[]{ new Tab("dashboard", root) }; }
 
-    private ScanTask liveAudit;
-    /** The default live passive crawl: adds what the Proxy sees, and the links in it, to the site map. */
-    private ScanTask liveCrawl;
-    private opensuite.engine.LivePassiveScanner passiveScanner;
+    private opensuite.engine.LiveTasks live;
+    /** The two tasks of {@link #live}. */
+    private ScanTask liveAudit, liveCrawl;
 
     @Override public void init(SuiteContext ctx) {
         this.ctx = ctx;
+        this.scans = new opensuite.engine.ScanRunner(ctx);
         // The viewers built in the constructor have no context yet, so their
         // right-click menu (send to Repeater, Intruder, ...) has no sinks and
         // does nothing. Hand the context to every registered viewer now, so an
@@ -189,7 +182,7 @@ public class DashboardTool implements ToolModule {
         // Let a right-click in the site map or history start a scan through us.
         ctx.setScanLauncher(new SuiteContext.ScanLauncher() {
             @Override public void launch(String url, boolean audit) {
-                startSpiderFor(url, audit, opensuite.engine.ScanConfig.preset("Balanced"), 10);
+                startScan(opensuite.engine.ScanRunner.Job.of(java.util.List.of(url), audit, opensuite.engine.ScanConfig.preset("Balanced")));
             }
             @Override public boolean knows(String configuration) {
                 return opensuite.engine.ScanConfig.PRESET_NAMES.contains(configuration.strip());
@@ -205,7 +198,7 @@ public class DashboardTool implements ToolModule {
                     auth.username = username;
                     auth.password = password == null ? "" : password;
                 }
-                startSpiderFor(java.util.List.of(url), audit, cfg, 10, false, null, auth, null);
+                startScan(opensuite.engine.ScanRunner.Job.of(java.util.List.of(url), audit, cfg).with(auth));
             }
         });
         ctx.setScanWindow(url -> SwingUtilities.invokeLater(() -> newScan(url)));
@@ -216,8 +209,8 @@ public class DashboardTool implements ToolModule {
             (active ? pendingActive : pendingPassive).add(new opensuite.engine.ZapScanner.Item(svc, req));
             pendingItems.restart();
         }));
-        ctx.setPauseAll(() -> SwingUtilities.invokeLater(this::pauseAllTasks));
-        ctx.setResumeAll(() -> SwingUtilities.invokeLater(this::resumeAllTasks));
+        ctx.setPauseAll(() -> SwingUtilities.invokeLater(() -> live.setAllRunning(false)));
+        ctx.setResumeAll(() -> SwingUtilities.invokeLater(() -> live.setAllRunning(true)));
         opensuite.core.TaskSchedule.start(ctx);
         ctx.addIssueListener(new SuiteContext.IssueListener() {
             @Override public void issueAdded(Issue i) { issuesRefresh.request(); }
@@ -239,7 +232,7 @@ public class DashboardTool implements ToolModule {
         ctx.store().addListener(new MessageStore.Listener() {
             @Override public void entryAdded(LogEntry e) {
                 if (isScanEntry(e)) { logAddQueue.add(e); logRefresh.request(); }
-                else countLiveRequest(e);
+                else if (live != null) live.count(e);
             }
             @Override public void entryUpdated(LogEntry e) {
                 if (isScanEntry(e)) { logHasUpdates = true; logRefresh.request(); }
@@ -258,24 +251,9 @@ public class DashboardTool implements ToolModule {
         // The two default tasks: a live passive
         // crawl and a live passive audit, both capturing from the Proxy. Scans
         // the user starts add their own tasks on top of these.
-        liveCrawl = new ScanTask(ScanTask.Type.LIVE_PASSIVE,
-                "Live passive crawl from Proxy (all traffic)",
-                "Add links. Add item itself, same domain and URLs in suite scope.");
-        ctx.addTask(liveCrawl);
-        opensuite.target.PassiveCrawl.reset();
-        opensuite.target.PassiveCrawl.setEnabled(true);
-        opensuite.target.PassiveCrawl.listen(line -> liveCrawl.log(line), crawlRefresh::request);
-
-        liveAudit = new ScanTask(ScanTask.Type.LIVE_PASSIVE,
-                "Live audit from Proxy (all traffic)", "Audit checks - passive");
-        liveAudit.log("Capturing in-scope traffic from the Proxy; the passive checks run on every exchange");
-        ctx.addTask(liveAudit);
-
-        // Live passive scanning: hand the engine a copy of in-scope proxy traffic
-        // and poll its alerts into issues. On by default.
-        passiveScanner = new opensuite.engine.LivePassiveScanner(ctx);
-        ctx.setLiveCopies(passiveScanner::offer);
-        passiveScanner.setEnabled(true);
+        live = new opensuite.engine.LiveTasks(ctx, crawlRefresh::request);
+        liveCrawl = live.crawl();
+        liveAudit = live.audit();
 
         rebuildTasks();
         onIssuesChanged();
@@ -354,8 +332,7 @@ public class DashboardTool implements ToolModule {
         JPanel marks = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
         marks.setOpaque(false);
         marks.add(new HeaderIconButton("pause", mark, "Pause all tasks", () -> {
-            if (ctx == null) return;
-            pauseAllTasks();
+            if (live != null) live.setAllRunning(false);
         }));
         marks.add(Box.createHorizontalStrut(10 + Ui.fontGrowth()));
         marks.add(new HeaderIconButton("gear", mark, "Task settings", () -> {
@@ -476,8 +453,7 @@ public class DashboardTool implements ToolModule {
             if (selected != null && selected.state() != ScanTask.State.FINISHED) {
                 boolean on = selected.state() != ScanTask.State.RUNNING;
                 selected.setState(on ? ScanTask.State.RUNNING : ScanTask.State.PAUSED);
-                if (selected == liveAudit && passiveScanner != null) passiveScanner.setEnabled(on);
-                if (selected == liveCrawl) opensuite.target.PassiveCrawl.setEnabled(on);
+                if (live != null) live.switchWork(selected, on);
                 if (ctx != null) ctx.taskChanged(selected);
             }
         });
@@ -525,7 +501,7 @@ public class DashboardTool implements ToolModule {
         allTabs.add(new Object[] { "Audit log", buildAuditLogTab() });
         allTabs.add(new Object[] { "Live crawl view", crawlGraph });
         // The page the scan's own browser has open: shown live while the tab is open on that scan.
-        new opensuite.engine.CrawlWatch(this::zapEngine).start(
+        new opensuite.engine.CrawlWatch(opensuite.engine.ZapEngine::shared).start(
                 () -> watchedScan() != null,
                 () -> { ScanTask w = watchedScan(); return w != null && w == selected && crawlGraph.isShowing(); },
                 f -> {
@@ -556,16 +532,15 @@ public class DashboardTool implements ToolModule {
         return right;
     }
 
-    /** The scans that crawl, whatever they are doing now: a scan keeps its Live crawl view once the crawl is over. */
-    private final java.util.Set<ScanTask> crawlScans =
-            java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(new IdentityHashMap<>()));
+    /** Whether a scan crawls, whatever it is doing now: it keeps its Live crawl view once the crawl is over. */
+    private boolean crawls(ScanTask t) { return scans != null && scans.crawls(t); }
 
     /** The running scan whose browser is to be looked at: the selected one if it is such a scan, else the first that is. */
     private ScanTask watchedScan() {
         ScanTask t = selected;
-        if (t != null && t.state() == ScanTask.State.RUNNING && crawlScans.contains(t)) return t;
+        if (t != null && t.state() == ScanTask.State.RUNNING && crawls(t)) return t;
         if (ctx == null) return null;
-        for (ScanTask x : ctx.tasks()) if (x.state() == ScanTask.State.RUNNING && crawlScans.contains(x)) return x;
+        for (ScanTask x : ctx.tasks()) if (x.state() == ScanTask.State.RUNNING && crawls(x)) return x;
         return null;
     }
 
@@ -676,28 +651,8 @@ public class DashboardTool implements ToolModule {
 
     /** Coalesces the passive crawl's updates: one task refresh per burst of traffic, on the event thread. */
     private final opensuite.ui.Coalescer crawlRefresh = new opensuite.ui.Coalescer(250, () -> {
-        if (liveCrawl == null || ctx == null) return;
-        liveCrawl.setDiscoveredLocations(opensuite.target.PassiveCrawl.itemsAdded());
-        liveCrawl.setItemsDone(opensuite.target.PassiveCrawl.responsesProcessed());
-        ctx.taskChanged(liveCrawl);
+        if (live != null) live.showCrawled();
     });
-
-    // Distinct method + URL pairs the live passive audit has seen: its "locations".
-    private final java.util.Set<String> liveLocations = java.util.concurrent.ConcurrentHashMap.newKeySet();
-
-    /**
-     * The live passive audit's figures: every in-scope exchange that reaches the
-     * engine while capture is on counts as a request, and each distinct method
-     * and URL as a discovered location.
-     */
-    private void countLiveRequest(LogEntry e) {
-        if (liveAudit == null || liveAudit.state() != ScanTask.State.RUNNING) return;
-        if (e.service() == null || e.request() == null || !ctx.scope().isInScope(e)) return;
-        liveAudit.addRequests(1);
-        liveLocations.add(e.request().method() + " " + e.url());
-        liveAudit.setDiscoveredLocations(liveLocations.size());
-        ctx.taskChanged(liveAudit);
-    }
 
     private JComponent buildSummaryTab() {
         // ---- left card: what a crawl added to the site map, or an audit's worst findings ----
@@ -1073,7 +1028,7 @@ public class DashboardTool implements ToolModule {
                     JOptionPane.INFORMATION_MESSAGE);
             return;
         }
-        opensuite.engine.ScanConfig c = taskConfigs.get(task);
+        opensuite.engine.ScanConfig c = scans.config(task);
         JPanel g = new JPanel(new GridBagLayout());
         g.setOpaque(false);
         int row = 0;
@@ -1175,8 +1130,7 @@ public class DashboardTool implements ToolModule {
             if (selected == null) return;
             boolean on = cfgCapturing.isOn();
             selected.setState(on ? ScanTask.State.RUNNING : ScanTask.State.PAUSED);
-            if (selected == liveAudit && passiveScanner != null) passiveScanner.setEnabled(on);
-            if (selected == liveCrawl) opensuite.target.PassiveCrawl.setEnabled(on);
+            if (live != null) live.switchWork(selected, on);
             if (ctx != null) ctx.taskChanged(selected);
         });
         JPanel sw = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
@@ -1983,13 +1937,10 @@ public class DashboardTool implements ToolModule {
         // (spider/active scan/AJAX spider) and exit, so nothing keeps running or
         // accumulating memory in the background after the card is gone.
         t.cancel();
-        if (t == liveAudit && passiveScanner != null) passiveScanner.setEnabled(false);
-        if (t == liveCrawl) opensuite.target.PassiveCrawl.setEnabled(false);
-        rerun.remove(t);
-        crawlScans.remove(t);
+        if (live != null) live.switchWork(t, false);
         // The task's config and its already-saved marker go with it; leaving
         // them held every task (deleted included) for the whole session.
-        taskConfigs.remove(t);
+        scans.forget(t);
         savedOnFinish.remove(t);
         if (selected == t) selected = null;
         if (ctx != null) ctx.removeTask(t);
@@ -2032,7 +1983,7 @@ public class DashboardTool implements ToolModule {
             JOptionPane.showMessageDialog(near, "Select a task first.", "Task settings", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
-        boolean live = task.type() == ScanTask.Type.LIVE_PASSIVE || (task.type() == ScanTask.Type.LIVE_ACTIVE && !rerun.containsKey(task));
+        boolean live = task.type() == ScanTask.Type.LIVE_PASSIVE || (task.type() == ScanTask.Type.LIVE_ACTIVE && !crawls(task));
         if (!live) { showTaskConfig(task, near); return; }
         LiveTaskDialog d = new LiveTaskDialog(ctx, ownerFrame() instanceof Frame f ? f : null, task);
         d.setVisible(true);
@@ -2620,17 +2571,7 @@ public class DashboardTool implements ToolModule {
 
         /** Flip the task between running and paused, driving live scanning too. */
         private void toggleState() {
-            task.setState(task.state() == ScanTask.State.RUNNING
-                    ? ScanTask.State.PAUSED : ScanTask.State.RUNNING);
-            if (task == liveAudit) {
-                boolean on = task.state() == ScanTask.State.RUNNING;
-                if (passiveScanner != null) passiveScanner.setEnabled(on);
-                task.log(on ? "Capture resumed" : "Capture paused");
-            }
-            if (task == liveCrawl) {
-                opensuite.target.PassiveCrawl.setEnabled(task.state() == ScanTask.State.RUNNING);
-            }
-            ctx.taskChanged(task);
+            live.setRunning(task, task.state() != ScanTask.State.RUNNING);
         }
 
         /** The right-aligned "Issues:" label followed by one pill per severity. */
@@ -2726,9 +2667,9 @@ public class DashboardTool implements ToolModule {
                 m.add(mi("Open in new window", () -> openTaskWindow(task)));
                 m.addSeparator();
                 m.add(mi("Rename task", () -> renameTask(task)));
-                if (rerun.containsKey(task)) m.add(mi("Scan again", () -> {
-                    Runnable r = rerun.get(task);
-                    if (r != null) r.run();
+                if (crawls(task)) m.add(mi("Scan again", () -> {
+                    opensuite.engine.ScanRunner.Job job = scans.job(task);
+                    if (job != null) startScan(job);
                 }));
                 m.add(mi("Settings", () -> openTaskSettings(task, TaskCard.this)));
                 m.addSeparator();
@@ -2978,7 +2919,7 @@ public class DashboardTool implements ToolModule {
         if (playPauseBtn != null) playPauseBtn.setKind(t.state() == ScanTask.State.RUNNING ? "pause" : "play");
         boolean crawlKind = t.type() == ScanTask.Type.LIVE_ACTIVE;
         // A scan that crawls keeps the Live crawl view when it goes on to audit and when it is done.
-        applyTabs(t == liveCrawl ? 0 : crawlKind || crawlScans.contains(t) ? 2 : 1);
+        applyTabs(t == liveCrawl ? 0 : crawlKind || crawls(t) ? 2 : 1);
         // The left summary card: what the passive crawl added, or the audit's findings.
         boolean addedFace = t == liveCrawl;
         leftCardsLayout.show(leftCards, addedFace ? "added" : "issues");
@@ -3031,7 +2972,7 @@ public class DashboardTool implements ToolModule {
         // A scan started from New scan names its own kind before the configuration,
         // e.g. "Crawl and audit - Balanced", and keeps that kind through both halves.
         int dash = t.configuration() == null ? -1 : t.configuration().indexOf(" - ");
-        boolean named = rerun.containsKey(t) && dash > 0;
+        boolean named = crawls(t) && dash > 0;
         cfgType.setText(t == liveCrawl ? "Live passive crawl" : named ? t.configuration().substring(0, dash) : typeLabel(t.type()));
         boolean liveKind = t.type() == ScanTask.Type.LIVE_PASSIVE;
         cfgScope.setText(t.scope().isEmpty() ? (liveKind ? "Proxy (all traffic)" : "-") : t.scope());
@@ -3051,7 +2992,7 @@ public class DashboardTool implements ToolModule {
         // figures do not apply; its requests and locations are what it has seen.
         boolean passive = t.type() == ScanTask.Type.LIVE_PASSIVE;
         // A live audit's items are the distinct locations it has audited so far.
-        int liveItems = liveLocations.size();
+        int liveItems = liveAudit == null ? 0 : liveAudit.discoveredLocations();
         progTotalItems.setText(Integer.toString(passive ? liveItems : ruleTotal));
         progItemsActive.setText(Integer.toString(passive ? 0 : active));
         progItemsDone.setText(Integer.toString(passive ? liveItems : completed));
@@ -3133,14 +3074,7 @@ public class DashboardTool implements ToolModule {
         allIssues = all;
         issuesStamp++;
         // The live audit task reflects the shared issue set.
-        if (liveAudit != null) {
-            int h = 0, m = 0, l = 0, i = 0;
-            for (Issue is : all) switch (is.severity()) {
-                case HIGH -> h++; case MEDIUM -> m++; case LOW -> l++; default -> i++;
-            }
-            liveAudit.setCounts(h, m, l, i);
-            if (ctx != null) ctx.taskChanged(liveAudit);
-        }
+        if (live != null) live.showIssues(all);
         refreshRight();
     }
 
@@ -3190,14 +3124,14 @@ public class DashboardTool implements ToolModule {
         if (w.perSite()) {
             // Asked for: every URL is a scan of its own, with its own tasks and its own scope.
             for (String one : w.targetUrls()) {
-                startSpiderFor(java.util.List.of(one), w.crawlAndAudit(), w.config(), w.threads(), w.isolated(), w.apiOnly() ? "API scan" : null,
-                        w.scanAuth(), custom);
+                startScan(new opensuite.engine.ScanRunner.Job(java.util.List.of(one), w.crawlAndAudit(), w.config(), w.threads(), w.isolated(),
+                        w.apiOnly() ? "API scan" : null, w.scanAuth(), custom));
             }
             return;
         }
         // One job for every URL listed: a single crawl task and audit task.
-        startSpiderFor(w.targetUrls(), w.crawlAndAudit(), w.config(), w.threads(), w.isolated(), w.apiOnly() ? "API scan" : null,
-                w.scanAuth(), custom);
+        startScan(new opensuite.engine.ScanRunner.Job(w.targetUrls(), w.crawlAndAudit(), w.config(), w.threads(), w.isolated(),
+                w.apiOnly() ? "API scan" : null, w.scanAuth(), custom));
     }
 
     private final java.util.List<opensuite.engine.ZapScanner.Item> pendingActive = new ArrayList<>(), pendingPassive = new ArrayList<>();
@@ -3207,197 +3141,31 @@ public class DashboardTool implements ToolModule {
     });
     { pendingItems.setRepeats(false); }
 
-    /**
-     * Audit the chosen requests and nothing else, as one task. Each request is
-     * scanned as it stands, with the cookies and headers it was sent with.
-     */
+    /** Audit the chosen requests and nothing else, as one task. */
     private void auditItems(java.util.List<opensuite.engine.ZapScanner.Item> items, boolean active) {
-        opensuite.engine.ZapEngine ze = zapEngine();
-        if (ze == null || !ze.available()) {
-            JOptionPane.showMessageDialog(ctx.frame(),
-                    "The scan engine (ZAP) is not installed.\n"
-                    + "Run ./fetch-zap.sh to add it, then try again.",
-                    "Scan engine required", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-        opensuite.engine.ScanConfig cfg = opensuite.engine.ScanConfig.preset("Balanced");
-        String what = active ? "Audit" : "Passive scan";
-        String first = items.get(0).service().host();
-        String title = what + " of " + (items.size() == 1 ? first + items.get(0).request().path()
-                : items.size() + " requests to " + first);
-        opensuite.core.ScanTask task = new opensuite.core.ScanTask(
-                opensuite.core.ScanTask.Type.AUDIT, title, what + " - " + (active ? cfg.name() : "selected items"));
-        task.setScope(items.size() == 1 ? items.get(0).service().url() + items.get(0).request().requestTarget()
-                : items.size() + " requests");
-        ctx.addScan(task);
-        taskConfigs.put(task, cfg);
-        task.log("Starting scan engine (first run can take ~30s)...");
-        ctx.taskChanged(task);
-        Thread t = new Thread(() -> {
-            try {
-                ze.start();
-                new opensuite.engine.ZapScanner(ctx, ze).auditRequests(items, active, cfg, task);
-            } catch (Exception ex) {
-                task.log("Scan engine error: " + ex.getMessage());
-                task.setState(opensuite.core.ScanTask.State.FINISHED);
-                ctx.taskChanged(task);
-            }
-        }, "zap-audit-items");
-        t.setDaemon(true);
-        t.start();
+        if (engineReady()) scans.audit(items, active);
     }
 
-    private void startSpiderFor(String url, boolean thenAudit) {
-        startSpiderFor(url, thenAudit, opensuite.engine.ScanConfig.crawlDefault(), 10);
-    }
-
-    private void startSpiderFor(String url, boolean thenAudit, opensuite.engine.ScanConfig cfg, int threads) {
-        startSpiderFor(java.util.List.of(url), thenAudit, cfg, threads);
-    }
-
-    /**
-     * Crawl every URL with the ZAP engine as one job, and when {@code thenAudit}
-     * is set, audit what the crawl discovered. All the URLs share one crawl task
-     * and one audit task, scanned one after another, so the thread setting is
-     * applied once to the engine rather than multiplied per target. The engine is
-     * required: detection is ZAP's job, so there is no home-grown fall-back
-     * scanner. If the engine is not installed, scanning is unavailable until it
-     * is fetched.
-     */
-    private void startSpiderFor(java.util.List<String> urls, boolean thenAudit,
-                                opensuite.engine.ScanConfig cfg, int threads) {
-        startSpiderFor(urls, thenAudit, cfg, threads, false, null, null, null);
-    }
-
-    private void startSpiderFor(java.util.List<String> urls, boolean thenAudit,
-                                opensuite.engine.ScanConfig cfg, int threads, boolean isolated, String kind,
-                                opensuite.engine.ScanAuth auth, opensuite.core.Scope custom) {
+    private void startScan(opensuite.engine.ScanRunner.Job job) {
         // A scan that crawls with the browser does not start without it.
-        if (cfg != null && cfg.ajaxSpider() && !opensuite.proxy.BrowserSetup.readyOrFetch(ctx.frame(), ctx,
-                () -> startSpiderFor(urls, thenAudit, cfg, threads, isolated, kind, auth, custom))) return;
-        opensuite.engine.ZapEngine ze = zapEngine();
-        if (ze == null || !ze.available()) {
+        if (job.config().ajaxSpider() && !opensuite.proxy.BrowserSetup.readyOrFetch(ctx.frame(), ctx, () -> startScan(job))) return;
+        if (!engineReady()) return;
+        for (String url : scans.start(job).unread()) {
             JOptionPane.showMessageDialog(ctx.frame(),
-                    "The scan engine (ZAP) is not installed.\n"
-                    + "Run ./fetch-zap.sh to add it, then try again.",
-                    "Scan engine required", JOptionPane.WARNING_MESSAGE);
-            return;
+                    "Could not parse this URL, skipping it:\n" + url
+                    + "\n\nUse the form https://host/path.",
+                    "Scan", JOptionPane.WARNING_MESSAGE);
         }
-        // Parse every URL and collect the seeds. Each site (not the whole host: its other ports stay out) goes
-        // into the scan's own scope. The project's scope is not touched: that is the user's to set.
-        final opensuite.core.Scope own = new opensuite.core.Scope();
-        java.util.List<opensuite.engine.ZapScanner.Seed> seeds = new ArrayList<>();
-        // An address given twice is scanned once.
-        java.util.List<String> once = opensuite.core.SiteProgress.withoutRepeats(urls);
-        int listed = 0;
-        for (String u : urls) if (u != null && !u.isBlank()) listed++;
-        final int repeats = listed - once.size();
-        for (String raw : once) {
-            String url = raw.trim();
-            if (url.isEmpty()) continue;
-            HttpService svc = HttpService.parse(url);
-            if (svc == null) {
-                JOptionPane.showMessageDialog(ctx.frame(),
-                        "Could not parse this URL, skipping it:\n" + url
-                        + "\n\nUse the form https://host/path.",
-                        "Scan", JOptionPane.WARNING_MESSAGE);
-                continue;
-            }
-            String pathq = "/";
-            try {
-                java.net.URI u = java.net.URI.create(url);
-                if (u.getRawPath() != null && !u.getRawPath().isEmpty()) pathq = u.getRawPath();
-            } catch (Exception ignored) {}
-            String seedUrl = svc.url() + (pathq.startsWith("/") ? pathq : "/" + pathq);
-            own.includeSite(svc);
-            seeds.add(new opensuite.engine.ZapScanner.Seed(svc, seedUrl));
-        }
-        if (seeds.isEmpty()) return;
-        // What the wizard's detailed scope adds to the sites or takes away from them.
-        if (custom != null) {
-            for (opensuite.core.Scope.Rule r : custom.include()) own.include().add(r);
-            for (opensuite.core.Scope.Rule r : custom.exclude()) own.exclude().add(r);
-        }
+    }
 
-        // The card reads: what the job is, of what, and the
-        // configuration it runs with, e.g. "Crawl and audit of host" over
-        // "Crawl and audit - Lightweight".
-        // The port is part of the name when it is not the usual one: two sites on one host are two things.
-        opensuite.core.HttpService firstSvc = seeds.get(0).service();
-        String first = firstSvc.host() + (firstSvc.defaultPort() ? "" : ":" + firstSvc.port());
-        String what = kind != null ? kind : (thenAudit ? "Crawl and audit" : "Crawl");
-        java.util.Set<String> distinct = new java.util.LinkedHashSet<>();
-        for (opensuite.engine.ZapScanner.Seed sd : seeds) distinct.add(sd.service().url());
-        String title = distinct.size() == 1 ? what + " of " + first : what + " of " + distinct.size() + " sites";
-        opensuite.core.ScanTask task = new opensuite.core.ScanTask(
-                opensuite.core.ScanTask.Type.LIVE_ACTIVE, title, what + " - " + cfg.name());
-        task.setScope(distinct.size() == 1 ? seeds.get(0).service().url() : distinct.size() + " sites");
-        ctx.addScan(task);
-        taskConfigs.put(task, cfg);
-        for (opensuite.engine.ZapScanner.Seed sd : seeds) task.sites().add(sd.service().url(), sd.url());
-        if (repeats > 0) task.log("Removed " + repeats + " duplicate URL" + (repeats == 1 ? "" : "s") + ": each address is scanned once");
-        if (isolated) task.log("Isolated scan: results are kept with this task and not merged into the site map or issue log.");
-        // Remember how to run this exact scan again, for the task's "Scan again".
-        final java.util.List<String> againUrls = new ArrayList<>(urls);
-        final boolean againAudit = thenAudit;
-        final opensuite.engine.ScanConfig againCfg = cfg;
-        final int againThreads = threads;
-        final boolean againIsolated = isolated; final String againKind = kind;
-        // Scanning again starts from the login as it was set up, not as the first run left it.
-        final opensuite.engine.ScanAuth againAuth = auth == null ? null : auth.copy();
-        // The login a single-page application keeps in browser storage goes to the crawl's browser.
-        if (auth != null) for (java.util.Map.Entry<String, java.util.Map<String, String>> held : auth.storage.entrySet())
-            opensuite.engine.CrawlWatch.seedStorage(held.getKey(), held.getValue());
-        crawlScans.add(task);
-        rerun.put(task, () -> startSpiderFor(againUrls, againAudit, againCfg, againThreads, againIsolated, againKind,
-                againAuth == null ? null : againAuth.copy(), custom));
-        task.log("Starting scan engine (first run can take ~30s)...");
-        ctx.taskChanged(task);
-        final java.util.List<opensuite.engine.ZapScanner.Seed> fseeds = seeds;
-        Thread zth = new Thread(() -> {
-            opensuite.engine.SessionGuard guard = null;
-            try {
-                ze.start();
-                // A scan made paused sends nothing, not even its login, until it is resumed.
-                if (!task.awaitRunning()) return;
-                // Threads are set once here, not per target.
-                try { ze.api().setSpiderThreads(againCfg.more().pace().speed().threads(threads)); ze.api().setActiveThreadPerHost(threads); }
-                catch (Exception ignored) {}
-                task.log("Engine ready. Crawling " + fseeds.size() + (fseeds.size() == 1 ? " site" : " sites"));
-                ctx.taskChanged(task);
-                // The scan's login: its headers go on the scanner's requests for as long as it runs.
-                guard = opensuite.engine.SessionGuard.forScan(ctx, ze.api(), auth, againCfg, fseeds, task);
-                try {
-                    guard.begin();
-                } catch (Exception ex) {
-                    task.log("The scan was not started: " + ex.getMessage());
-                    task.setNote("Not started: " + ex.getMessage());
-                    task.setFailure(String.valueOf(ex.getMessage()));
-                    task.setState(opensuite.core.ScanTask.State.FINISHED);
-                    ctx.taskChanged(task);
-                    ctx.alert("scanner", "Scan " + task.number + " was not started: " + ex.getMessage());
-                    return;
-                }
-                opensuite.engine.ZapScanner zs = new opensuite.engine.ZapScanner(ctx, ze);
-                guard.logLeftAlone();
-                guard.applyFormTokens();
-                guard.applyLogoutAvoidance();
-                zs.setSkipRules(guard.skipRules());
-                zs.setLoopCheck(guard.loopCheck());
-                zs.setCrawlThreads(threads);
-                zs.setScanScope(own);
-                zs.crawlAndAudit(fseeds, thenAudit, cfg, task);
-            } catch (Exception ex) {
-                task.log("Scan engine error: " + ex.getMessage());
-                opensuite.core.Debug.error("scan " + task.number + " stopped on an engine error", ex);
-                task.setState(opensuite.core.ScanTask.State.FINISHED);
-                ctx.taskChanged(task);
-            } finally {
-                if (guard != null) guard.end();
-            }
-        }, "zap-scan");
-        zth.setDaemon(true);
-        zth.start();
+    /** Whether there is an engine to scan with; the user is told when there is not. */
+    private boolean engineReady() {
+        if (opensuite.engine.ScanRunner.available()) return true;
+        JOptionPane.showMessageDialog(ctx.frame(),
+                "The scan engine (ZAP) is not installed.\n"
+                + "Run ./fetch-zap.sh to add it, then try again.",
+                "Scan engine required", JOptionPane.WARNING_MESSAGE);
+        return false;
     }
 
     // --------------------------------------------------------- the sites of a scan
@@ -3730,28 +3498,6 @@ public class DashboardTool implements ToolModule {
                 case 7 -> e.status() == 0 ? "" : String.valueOf(e.status());
                 default -> e.responseLen() == 0 ? "" : String.valueOf(e.responseLen());
             };
-        }
-    }
-
-    /** Set every paused task running again, with the passive work behind the live tasks. */
-    private void resumeAllTasks() {
-        if (ctx == null) return;
-        for (ScanTask t : ctx.tasks()) if (t.state() == ScanTask.State.PAUSED) {
-            t.setState(ScanTask.State.RUNNING);
-            if (t == liveAudit && passiveScanner != null) passiveScanner.setEnabled(true);
-            if (t == liveCrawl) opensuite.target.PassiveCrawl.setEnabled(true);
-            ctx.taskChanged(t);
-        }
-    }
-
-    /** Pause every running task: scans, and the live tasks with the passive work behind them. */
-    private void pauseAllTasks() {
-        if (ctx == null) return;
-        for (ScanTask t : ctx.tasks()) if (t.state() == ScanTask.State.RUNNING) {
-            t.setState(ScanTask.State.PAUSED);
-            if (t == liveAudit && passiveScanner != null) passiveScanner.setEnabled(false);
-            if (t == liveCrawl) opensuite.target.PassiveCrawl.setEnabled(false);
-            ctx.taskChanged(t);
         }
     }
 
