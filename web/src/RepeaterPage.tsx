@@ -9,6 +9,7 @@ import {
   type RepeaterTab,
   type TabGroup,
 } from './api'
+import { CommitInput } from './CommitInput'
 import { retype, toBytes, toEditable, type Editable } from './edit'
 import { useAction } from './live'
 import { MessageView } from './MessageView'
@@ -211,42 +212,6 @@ function TabPane({ tab, groups, mode, onMode }: PaneProps) {
         <MessageView title="Response" load={response} empty="Not sent yet." />
       </main>
     </>
-  )
-}
-
-interface CommitInputProps {
-  label: string
-  value: string
-  className: string
-  placeholder?: string
-  /** The id of what to suggest. */
-  list?: string
-  onCommit: (text: string) => void
-}
-
-/** A text box that says what was typed when it is left or Enter is pressed. */
-function CommitInput({ label, value, className, placeholder, list, onCommit }: CommitInputProps) {
-  const [draft, setDraft] = useState<string | null>(null)
-  const commit = () => {
-    if (draft !== null && draft.trim() !== value) onCommit(draft.trim())
-    setDraft(null)
-  }
-  return (
-    <input
-      type="text"
-      className={className}
-      aria-label={label}
-      placeholder={placeholder}
-      list={list}
-      spellCheck={false}
-      value={draft ?? value}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') commit()
-        if (e.key === 'Escape') setDraft(null)
-      }}
-    />
   )
 }
 

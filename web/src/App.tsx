@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { getIntercept, getRepeater, getStatus, newRepeaterTab, repeatOrganizerItem, type Intercept, type Repeater, type Status } from './api'
 import { CollaboratorPage } from './CollaboratorPage'
 import { LocatorPage } from './LocatorPage'
+import { SettingsPage } from './SettingsPage'
 import { SequencerPage } from './SequencerPage'
 import { ComparerPage } from './ComparerPage'
 import { DashboardPage } from './DashboardPage'
@@ -27,7 +28,7 @@ import { TOOLS, usePlace, viewOf, viewsOf } from './tools'
 const NOTHING_HELD: Intercept = { enabled: false, requests: true, responses: false, held: [] }
 const NO_TABS: Repeater = { tabs: [], webSocketTabs: 0, groups: [] }
 /** What has a page. Everything else says that it has none yet. */
-const BUILT: readonly string[] = ['Dashboard', 'Collaborator', 'Sequencer', 'Locator', 'Intruder', 'Decoder', 'Comparer', 'Repeater', 'Logger', 'Organizer', 'Intercept', 'HTTP history', 'WebSockets history', 'Match and replace', 'Proxy settings', 'Site map', 'Scope']
+const BUILT: readonly string[] = ['Settings', 'Dashboard', 'Collaborator', 'Sequencer', 'Locator', 'Intruder', 'Decoder', 'Comparer', 'Repeater', 'Logger', 'Organizer', 'Intercept', 'HTTP history', 'WebSockets history', 'Match and replace', 'Proxy settings', 'Site map', 'Scope']
 
 export function App() {
   const [place, go] = usePlace()
@@ -126,6 +127,9 @@ export function App() {
       </Page>
       <Page shown={place.tool === 'Intruder'}>
         <IntruderPage live={live} />
+      </Page>
+      <Page shown={place.tool === 'Settings'}>
+        <SettingsPage live={live} />
       </Page>
       <Page shown={place.tool === 'Collaborator'}>
         <CollaboratorPage live={live} />

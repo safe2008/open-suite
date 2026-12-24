@@ -316,3 +316,4 @@ mark { background: color-mix(in srgb, var(--warn) 35%, transparent); }
 .wraps { flex-wrap: wrap; }
 .addresses { margin: 0; padding: 8px 14px; list-style: none; border-bottom: 1px solid var(--line); }
 .addresses li { padding: 2px 0; }
+.setting { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 3px 0; }

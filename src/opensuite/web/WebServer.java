@@ -74,6 +74,7 @@ import java.util.regex.Pattern;
  *                                      POST /api/decoder/smart names the decodes the data in the body needs
  * POST /api/compare                    the differences of two pieces of data
  * POST /api/issue?key=&amp;false=        mark an issue as a false positive, or as real again
+ * GET /api/settings                    the settings the tools here follow; POST /api/settings?key= has the new value in the body
  * GET /api/collaborator                its state and what it was told; /{id}/{request|response} is one side of an interaction
  * POST /api/collaborator/{what}        start, stop, poll or clear it, or make an address
  * GET /api/locate?q=&amp;type=&amp;parts=     what the Locator finds in all traffic
@@ -132,10 +133,12 @@ public final class WebServer implements AutoCloseable {
     private final TasksApi tasks;
     private final AttacksApi attacks;
     private final ProxyApi proxy;
+    private final SettingsApi settings;
     private final CollaboratorApi collaborator;
     private final Changes changes = new Changes();
     private final SuiteContext.ScopeListener scopeChanged = () -> { changes.changed(Topic.SCOPE); changes.changed(Topic.SITEMAP); };
     private final WebSocketStore.Listener messageSeen = m -> changes.changed(Topic.WEBSOCKETS);
+    private final Consumer<String> settingChanged = key -> changes.changed(Topic.SETTINGS);
     private final SuiteContext.TaskListener taskChanged = t -> changes.changed(Topic.TASKS);
     private final SuiteContext.AlertListener eventLogged = a -> changes.changed(Topic.EVENTLOG);
     private final Semaphore streams = new Semaphore(MOST_STREAMS);
@@ -161,6 +164,8 @@ public final class WebServer implements AutoCloseable {
         session.siteMap().onChange(() -> changes.changed(Topic.SITEMAP));
         session.context().addScopeListener(scopeChanged);
         this.tasks = new TasksApi(session);
+        this.settings = new SettingsApi(session.context().settings(), session::applySettings);
+        session.context().settings().addListener(settingChanged);
         this.collaborator = new CollaboratorApi(session.context().collaborator(), () -> changes.changed(Topic.COLLABORATOR));
         this.proxy = new ProxyApi(session.proxy(), session.context().wsStore(), () -> changes.changed(Topic.PROXY));
         session.context().wsStore().addListener(messageSeen);
@@ -190,6 +195,7 @@ public final class WebServer implements AutoCloseable {
         session.context().removeScopeListener(scopeChanged);
         session.context().removeTaskListener(taskChanged);
         attacks.close();
+        session.context().settings().removeListener(settingChanged);
         session.context().collaborator().stop();
         session.context().wsStore().removeListener(messageSeen);
         server.stop(0);
@@ -254,6 +260,11 @@ public final class WebServer implements AutoCloseable {
             default -> null;
         };
         if (answer != null) { send(ex, 200, JSON, bytes(answer)); return; }
+        if (path.equals("/api/settings")) {
+            if (settings.set(query.getOrDefault("key", ""), new String(edited(ex), StandardCharsets.UTF_8))) send(ex, 200, JSON, bytes("{}"));
+            else error(ex, 404, "There is no such setting here.");
+            return;
+        }
         if (path.equals("/api/issue")) {
             if (suite.setFalsePositive(query.getOrDefault("key", ""), flag(query, "false"))) send(ex, 200, JSON, bytes("{}"));
             else error(ex, 409, "This issue was removed.");
@@ -491,6 +502,7 @@ public final class WebServer implements AutoCloseable {
                 Map<String, String> query = query(ex);
                 send(ex, 200, JSON, bytes(target.tree(query.getOrDefault("open", ""), flag(query, "inScope"))));
             }
+            case "/api/settings" -> send(ex, 200, JSON, bytes(settings.json()));
             case "/api/collaborator" -> send(ex, 200, JSON, bytes(collaborator.json()));
             case "/api/locate" -> send(ex, 200, JSON, bytes(HistoryApi.locate(session.context(), query(ex))));
             case "/api/proxy" -> send(ex, 200, JSON, bytes(proxy.json()));

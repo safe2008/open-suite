@@ -112,6 +112,7 @@ public final class WebServerTest {
         attacks();
         proxyRules();
         lookingInto();
+        settings();
         frame();
         options();
     }
@@ -752,6 +753,43 @@ public final class WebServerTest {
             Expect.equal(found.get("matched").asInt() + "/" + found.get("total").asInt(), "1/2", "found by its text");
             Expect.equal(ask(server.port(), "GET", "/api/websockets/" + found.get("messages").at(0).get("id").asInt(), key).body(), "alpha", "read");
             Expect.equal(ask(server.port(), "GET", "/api/websockets/2", key).status(), 404, "no such message");
+        }));
+    }
+
+    private static String setting(WebServer server, String key, String name) throws Exception {
+        for (JsonValue g : JsonValue.parse(ask(server.port(), "GET", "/api/settings", key).body()).get("groups").asArray())
+            for (JsonValue s : g.get("settings").asArray()) if (s.get("key").asString().equals(name)) return s.get("value").asString() + "|" + s.get("isSet").asBoolean();
+        throw new AssertionError("no setting " + name);
+    }
+
+    private void settings() {
+        Harness.test("settings are the desktop's own, checked, and followed at once", () -> serving(null, folder(), (session, server) -> {
+            String key = key(server);
+            var settings = session.context().settings();
+            Expect.equal(setting(server, key, "proxy.opt.removeAllJs"), "false|true", "as the desktop starts");
+            Expect.equal(post(server, key, "/api/settings?key=proxy.opt.removeAllJs", "true").status(), 200, "changed");
+            Expect.isTrue(settings.getBool("proxy.opt.removeAllJs", false) && session.proxy().removeAllJavaScript, "kept, and the proxy does it");
+            post(server, key, "/api/settings?key=proxy.opt.removeAllJs", "false");
+            Expect.isTrue(!session.proxy().removeAllJavaScript, "and stops");
+            Expect.equal(post(server, key, "/api/settings?key=repeater.streamTimeout", "").status(), 200, "emptied");
+            Expect.equal(settings.get("repeater.streamTimeout", ""), "600", "is the default");
+
+            Expect.equal(post(server, key, "/api/settings?key=oast.mode", "private").status(), 400, "a private server needs an address");
+            Expect.equal(post(server, key, "/api/settings?key=oast.server", "https://oast.example").status(), 200, "given one");
+            Expect.equal(setting(server, key, "oast.mode"), "private|true", "it is used");
+            Expect.equal(post(server, key, "/api/settings?key=oast.token", "s3cret").status(), 200, "a token");
+            Expect.equal(setting(server, key, "oast.token"), "|true", "is not given back");
+            Expect.isTrue(!ask(server.port(), "GET", "/api/settings", key).body().contains("s3cret"), "anywhere");
+            Expect.equal(post(server, key, "/api/settings?key=oast.mode", "none").status(), 200, "turned off");
+            Expect.equal(setting(server, key, "oast.mode") + settings.get("oast.server", "?"), "none|true", "with no server left");
+            Expect.equal(post(server, key, "/api/collaborator/start", "").status(), 400, "so it does not start");
+            post(server, key, "/api/settings?key=oast.mode", "default");
+            post(server, key, "/api/settings?key=oast.token", "");
+
+            for (String[] bad : new String[][]{{"proxy.opt.removeAllJs", "yes"}, {"repeater.follow", "sometimes"}, {"repeater.streamTimeout", "-1"}, {"socks.port", "70000"},
+                    {"socks.host", "a b"}, {"oast.server", "oast"}})
+                Expect.equal(post(server, key, "/api/settings?key=" + bad[0], bad[1]).status(), 400, bad[0]);
+            Expect.equal(post(server, key, "/api/settings?key=web.key", "x").status(), 404, "only those listed");
         }));
     }
 

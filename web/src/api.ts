@@ -735,3 +735,25 @@ export async function locate({ type, text, regex, matchCase, invert, inScope, pa
   const query = { type, q: text, regex: flag(regex), case: flag(matchCase), invert: flag(invert), inScope: flag(inScope), parts: parts.join(',') }
   return (await get(`/api/locate?${new URLSearchParams(query)}`, signal)).json()
 }
+
+export interface Setting {
+  key: string
+  kind: 'switch' | 'choice' | 'text' | 'secret'
+  label: string
+  /** Always empty for a secret. */
+  value: string
+  isSet: boolean
+  choices: RuleType[]
+}
+
+export interface Settings {
+  groups: { title: string; about: string; settings: Setting[] }[]
+}
+
+export async function getSettings(signal?: AbortSignal): Promise<Settings> {
+  return (await get('/api/settings', signal)).json()
+}
+
+export async function changeSetting(key: string, value: string): Promise<void> {
+  await ask(`/api/settings?${new URLSearchParams({ key })}`, { method: 'POST', body: value })
+}

@@ -85,7 +85,7 @@ public final class WebSession implements AutoCloseable {
     }
 
     /** The project's own proxy settings, as the desktop's Proxy tool applies them. */
-    private void applySettings() {
+    void applySettings() {
         ProxyOption.applyAll(ctx.settings(), proxy);
         proxy.unpackGzip = ctx.settings().getBool("http.unpackGzip", true);
         // With no scope, "do not record what is out of scope" would record nothing.

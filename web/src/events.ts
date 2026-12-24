@@ -1,6 +1,6 @@
 import { sessionKey } from './session.ts'
 
-export const TOPICS = ['history', 'intercept', 'repeater', 'eventlog', 'issues', 'sitemap', 'scope', 'organizer', 'tasks', 'attacks', 'proxy', 'websockets', 'collaborator'] as const
+export const TOPICS = ['history', 'intercept', 'repeater', 'eventlog', 'issues', 'sitemap', 'scope', 'organizer', 'tasks', 'attacks', 'proxy', 'websockets', 'collaborator', 'settings'] as const
 export type Topic = (typeof TOPICS)[number]
 export type Connection = 'connecting' | 'live' | 'lost' | 'signed-out'
 

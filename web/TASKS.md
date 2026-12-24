@@ -35,7 +35,7 @@ finishes it, with its tests. The main features of every tool come first, in this
 - [x] Sequencer: token analysis
 - [x] Collaborator: generate addresses, poll for interactions
 - [x] Locator: search the traffic
-- [ ] Settings: the options the tools above use
+- [x] Settings: the options the tools above use
 - [ ] Agents: turn them on and off
 - [ ] Extensions: list the scripts and extensions
 - [ ] Discover: links to the guides
