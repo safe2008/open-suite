@@ -1,0 +1,19 @@
+# Only what the Dockerfile copies. Above all, no project file: those hold session cookies and tokens.
+*
+!build.sh
+!fetch-zap.sh
+!run-web.sh
+!LICENSE
+!CREDITS.md
+!docker
+!engine-addon
+!lib
+!src
+!tools
+!web
+web/node_modules
+web/dist
+web/test-results
+**/*.osuite
+**/*.otrap
+**/.DS_Store

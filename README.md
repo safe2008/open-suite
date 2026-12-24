@@ -148,9 +148,23 @@ Building its pages needs [Node](https://nodejs.org) 22.12 or newer.
 It prints a link that signs your browser in once. A project is open in one Open Suite at a time, the desktop
 application or the Web App. After `./test.sh` and `./build.sh`, `npm run e2e` in `web/` tests it in Chrome; `npm test` there tests the pages' own logic.
 
-To work on the pages, leave `./run-web.sh --no-open` running, start `npm run dev` in `web/`, and open the sign-in link with
-the port changed to 5173: a change shows as soon as it is saved. If the Web App is on another port, name it in
-`OPEN_SUITE_PORT`.
+To work on the pages, run `npm start` in `web/` after `./build.sh` and `npm ci`, and open the link it prints: a change shows as
+soon as it is saved. It opens `work.osuite` unless another project is named (`npm start -- other.osuite`), and takes the first
+free port from 8090 for the Web App, or the one in `OPEN_SUITE_PORT`. The proxy is on 8080, or on the port given with
+`--proxy-port`; if that is in use, it says so and stops. `npm run dev` starts the pages alone, for a
+`./run-web.sh --no-open` that is already running; change the port in its link to 5173.
+
+To run it in Docker, with the scan engine and nothing else to install, use these in `web/`:
+
+```
+npm run docker:build
+npm run docker:run      # the Web App on 8095, the proxy on 8080
+```
+
+`OPEN_SUITE_PORT` and `OPEN_SUITE_PROXY_PORT` choose other ports. Projects and settings are kept in the Docker volume
+`open-suite-data`, apart from those of the desktop application. Both ports are published to this computer only. Keep
+it so: the proxy has no password. A site on this computer is `host.docker.internal` from in there, on Docker Desktop. The image has no
+browser, so what needs one does not work in it.
 
 ## Contributing
 
