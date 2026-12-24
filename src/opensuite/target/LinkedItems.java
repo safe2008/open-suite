@@ -29,7 +29,8 @@ final class LinkedItems {
             for (String link : LinkFinder.links(e.url(), new String(body, StandardCharsets.ISO_8859_1))) {
                 String path = LinkFinder.pathOn(e.service().url(), link);
                 if (path == null) elsewhere(link, map);
-                else if (map.addLinked(item(e.service(), path)) && report)
+                // The links of an item deleted from the map would bring its site back when the project is opened again.
+                else if (!e.offSiteMap() && map.addLinked(item(e.service(), path)) && report)
                     PassiveCrawl.linkAdded(link, e.url(), e.service().host(), path);
             }
         } catch (RuntimeException ignored) {
