@@ -1214,14 +1214,16 @@ public class RepeaterTool implements ToolModule {
         counter.accumulateAndGet(next, Math::max);
     }
 
+    // These three are what a project file holds, by these names; RepeaterSession reads and writes them too.
+
     /** The state of one project: its request tabs and the groups that hold them. */
-    private static final class Snapshot implements java.io.Serializable {
+    static final class Snapshot implements java.io.Serializable {
         private static final long serialVersionUID = 1L;
         java.util.List<TabState> tabs;
         java.util.List<GroupState> groups;
     }
 
-    private static final class TabState implements java.io.Serializable {
+    static final class TabState implements java.io.Serializable {
         private static final long serialVersionUID = 1L;
         String title; String host; int port; boolean secure; byte[] req; byte[] resp;
         /** A WebSocket tab, with its URL and frame history, kept instead of an HTTP request. */
@@ -1233,7 +1235,7 @@ public class RepeaterTool implements ToolModule {
     }
 
     /** A tab group as the project keeps it: its name, colour and whether it was folded away. */
-    private static final class GroupState implements java.io.Serializable {
+    static final class GroupState implements java.io.Serializable {
         private static final long serialVersionUID = 1L;
         String name;
         int rgb;
@@ -1590,7 +1592,7 @@ public class RepeaterTool implements ToolModule {
         /** This tab's value of a Repeater setting: its own override, else the project's, else the default. */
         private String setting(String key) {
             String mine = overrides.get(key);
-            return mine != null ? mine : ctx.settings().get(key, RepeaterSettingsPanel.defaultOf(key));
+            return mine != null ? mine : ctx.settings().get(key, RepeaterSend.defaultOf(key));
         }
         private boolean on(String key) { return "true".equals(setting(key)); }
 
@@ -1892,9 +1894,6 @@ public class RepeaterTool implements ToolModule {
             return new HttpService(hostField.getText().trim(), port, sslBox.isSelected());
         }
 
-        /** What one send needs, read from the tab as it stands. */
-        record Prepared(HttpService svc, HttpMessage req, HttpClient.Options opt) { }
-
         /** Whether this tab's send is still out: Send is off until an answer, Cancel or the group puts it back. */
         boolean sending() { return !go.isEnabled(); }
 
@@ -1911,7 +1910,7 @@ public class RepeaterTool implements ToolModule {
          */
         void sendNow(Boolean keepAlive, boolean askForTarget) {
             if (sending()) return;   // one send per tab: a second Send waits for the answer rather than racing it
-            Prepared p = prepare(askForTarget);
+            RepeaterSend.Prepared p = prepare(askForTarget);
             if (p == null) return;
             if (keepAlive != null) p.opt().keepAlive = keepAlive;
             markSending();
@@ -1991,7 +1990,7 @@ public class RepeaterTool implements ToolModule {
          * Null, with the reason in the status, when it cannot be sent. With {@code askForTarget} a tab with
          * no target asks for one; without it the tab says it has none.
          */
-        Prepared prepare(boolean askForTarget) {
+        RepeaterSend.Prepared prepare(boolean askForTarget) {
             if (hostField.getText().trim().isEmpty()) {
                 if (!askForTarget) { status.setText("No target"); return null; }
                 configureTarget();
@@ -2006,36 +2005,8 @@ public class RepeaterTool implements ToolModule {
                 return null;
             }
             HttpMode chosen = (HttpMode) modeCombo.getSelectedItem();
-            byte[] typed = reqEditor.bytes();
-            if (chosen == HttpMode.HTTP_1 && on(RepeaterSettingsPanel.NORMALISE)) typed = HttpClient.normaliseLineEndings(typed);
-            HttpMessage req = new HttpMessage(typed);
-            boolean updateLength = on(RepeaterSettingsPanel.UPDATE_LENGTH);
-            if (updateLength && req.body().length > 0) req.updateContentLength();
             // The settings are read here, on the event thread, as they stand when Send is pressed.
-            String follow = setting(RepeaterSettingsPanel.FOLLOW);
-            HttpClient.Options opt = new HttpClient.Options();
-            opt.updateContentLength = updateLength;
-            opt.unpackGzip = on(RepeaterSettingsPanel.UNPACK);
-            opt.followRedirects = !"never".equals(follow);
-            if ("onsite".equals(follow)) {
-                opt.redirectFilter = (from, to) -> from.host().equalsIgnoreCase(to.host()) && from.port() == to.port();
-            } else if ("inscope".equals(follow)) {
-                opt.redirectFilter = (from, to) -> ctx.scope().isInScope(to, "/");
-            }
-            opt.cookiesInRedirects = on(RepeaterSettingsPanel.REDIRECT_COOKIES);
-            opt.modeAcrossHosts = on(RepeaterSettingsPanel.REDIRECT_PROTOCOL);
-            opt.keepAlive = on(RepeaterSettingsPanel.H1_REUSE);
-            opt.h2Reuse = on(RepeaterSettingsPanel.H2_REUSE);
-            opt.h2StripConnection = on(RepeaterSettingsPanel.STRIP_CONNECTION);
-            int seconds;
-            try { seconds = Integer.parseInt(setting(RepeaterSettingsPanel.STREAM_TIMEOUT).trim()); }
-            catch (NumberFormatException ex) { seconds = 600; }
-            opt.streamTimeoutMs = (int) Math.min(Integer.MAX_VALUE, Math.max(0, seconds) * 1000L);
-            opt.session = ctx.sessions();
-            opt.sessionTool = "repeater";
-            opt.mode = chosen == HttpMode.HTTP_2 && on(RepeaterSettingsPanel.ALPN_OVERRIDE) ? HttpMode.HTTP_2_IGNORE_ALPN : chosen;
-
-            return new Prepared(svc, req, opt);
+            return RepeaterSend.prepare(ctx, svc, reqEditor.bytes(), chosen, this::setting);
         }
 
         /** The tab while its request is out. */
@@ -2047,7 +2018,7 @@ public class RepeaterTool implements ToolModule {
         }
 
         /** Put a finished send in the tab: the response, the status line, the history, the Logger and the site map. */
-        void show(Prepared p, HttpClient.Result r, long ms) {
+        void show(RepeaterSend.Prepared p, HttpClient.Result r, long ms) {
             go.setEnabled(true);
             cancel.setEnabled(false);
             if (!r.ok()) {
@@ -2058,21 +2029,13 @@ public class RepeaterTool implements ToolModule {
             HttpMessage req = p.req();
             respEditor.setMessage(svc, r.response, req);
             versionChip.setText(r.response.startLine().startsWith("HTTP/2") ? "HTTP/2" : "HTTP/1");
-            int redirs = r.redirectsFollowed;
-            String statusText = "Done" + (redirs > 0 ? " (followed " + redirs + " redirect"
-                    + (redirs == 1 ? "" : "s") + ")" : "");
-            if (!r.note.isEmpty()) statusText += ". " + r.note;
+            String statusText = RepeaterSend.statusOf(r);
             String size = String.format("%,d bytes | %,d millis", r.response.length(), ms);
             status.setText(statusText);
             lengthLabel.setText(size);
             pushHistory(new Snapshot(svc, req.raw().clone(), r.response, statusText, size));
 
-            LogEntry entry = new LogEntry("repeater", svc, req);
-            entry.setResponse(r.response);
-            entry.setRemoteIp(r.remoteIp);
-            entry.setDurationMillis(ms);
-            ctx.store().add(entry);
-            ctx.siteMapChanged(entry);
+            RepeaterSend.record(ctx, p, r, ms);
         }
 
         void showFailure(String message) {

@@ -29,16 +29,6 @@ public class RepeaterSettingsPanel extends SettingsPage {
     public static final String[] FOLLOW_VALUES = { "never", "onsite", "inscope", "always" };
     public static final String[] FOLLOW_LABELS = { "Never", "On-site only", "In-scope only", "Always" };
 
-    /** Each setting's default, as the string the store would hold. */
-    public static String defaultOf(String key) {
-        switch (key) {
-            case H1_REUSE: case ALPN_OVERRIDE: case REDIRECT_COOKIES: case REDIRECT_PROTOCOL: return "false";
-            case FOLLOW: return "never";
-            case STREAM_TIMEOUT: return "600";
-            default: return "true";
-        }
-    }
-
     public RepeaterSettingsPanel(Settings s) {
         JCheckBox h1 = check(s, H1_REUSE, false, "HTTP/1 connection reuse");
         JCheckBox h2 = check(s, H2_REUSE, true, "HTTP/2 connection reuse");

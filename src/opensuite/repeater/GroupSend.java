@@ -58,10 +58,10 @@ final class GroupSend {
     boolean send(List<RepeaterTool.RepeaterTab> candidates) {
         if (busy) return false;
         List<RepeaterTool.RepeaterTab> tabs = new ArrayList<>();
-        List<RepeaterTool.RepeaterTab.Prepared> prepared = new ArrayList<>();
+        List<RepeaterSend.Prepared> prepared = new ArrayList<>();
         for (RepeaterTool.RepeaterTab t : candidates) {
             if (t.sending()) continue;   // a tab already out is not sent a second time beside itself
-            RepeaterTool.RepeaterTab.Prepared p = t.prepare(false);
+            RepeaterSend.Prepared p = t.prepare(false);
             if (p == null) continue;
             tabs.add(t);
             prepared.add(p);
@@ -74,7 +74,7 @@ final class GroupSend {
         busy = true;
         List<RaceRequest> requests = new ArrayList<>();
         for (int i = 0; i < tabs.size(); i++) {
-            RepeaterTool.RepeaterTab.Prepared p = prepared.get(i);
+            RepeaterSend.Prepared p = prepared.get(i);
             tabs.get(i).markSending();
             requests.add(new RaceRequest("tab " + (i + 1), p.svc(), p.req(), p.opt()));
         }
@@ -83,7 +83,7 @@ final class GroupSend {
         RaceRunner r = new RaceRunner(sender, batches.get(), new LastByteRelease(), MEET_MILLIS, ANSWER_MILLIS);
         runner = r;
         List<RepeaterTool.RepeaterTab> sent = tabs;
-        List<RepeaterTool.RepeaterTab.Prepared> read = prepared;
+        List<RepeaterSend.Prepared> read = prepared;
         Thread t = new Thread(() -> {
             RaceReport report = null;
             try { report = r.run(requests, 1, round -> SwingUtilities.invokeLater(() -> show(sent, read, round))); }
@@ -101,7 +101,7 @@ final class GroupSend {
         if (r != null) r.cancel();
     }
 
-    private static void show(List<RepeaterTool.RepeaterTab> tabs, List<RepeaterTool.RepeaterTab.Prepared> prepared, Round round) {
+    private static void show(List<RepeaterTool.RepeaterTab> tabs, List<RepeaterSend.Prepared> prepared, Round round) {
         for (Outcome o : round.outcomes()) {
             RepeaterTool.RepeaterTab tab = tabs.get(o.index());
             if (o.result() != null && o.result().ok()) tab.show(prepared.get(o.index()), o.result(), o.millis());
