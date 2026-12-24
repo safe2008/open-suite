@@ -36,9 +36,9 @@ finishes it, with its tests. The main features of every tool come first, in this
 - [x] Collaborator: generate addresses, poll for interactions
 - [x] Locator: search the traffic
 - [x] Settings: the options the tools above use
-- [ ] Agents: turn them on and off
-- [ ] Extensions: list the scripts and extensions
-- [ ] Discover: links to the guides
+- [x] Agents: turn them on and off
+- [x] Extensions: list the scripts and extensions
+- [x] Discover: links to the guides
 
 ## Later
 

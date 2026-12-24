@@ -757,3 +757,74 @@ export async function getSettings(signal?: AbortSignal): Promise<Settings> {
 export async function changeSetting(key: string, value: string): Promise<void> {
   await ask(`/api/settings?${new URLSearchParams({ key })}`, { method: 'POST', body: value })
 }
+
+export interface Agent {
+  id: number
+  name: string
+  paused: boolean
+  /** Paused itself, or with all the others. */
+  refused: boolean
+  /** The names of those it may use. */
+  tools: string[]
+  calls: { time: number; tool: string; outcome: string }[]
+}
+
+/** Something an agent waits to be allowed. */
+export interface AgentRequest {
+  id: number
+  agent: string
+  tool: string
+  /** Whether it sends a request to a server. */
+  sends: boolean
+  about: string
+  detail: string
+}
+
+export interface Agents {
+  endpoint: string
+  status: string
+  allPaused: boolean
+  agents: Agent[]
+  tools: { name: string; asks: boolean; about: string }[]
+  asked: AgentRequest[]
+}
+
+/** What an agent needs to connect. The token is not shown again. */
+export interface AgentConnection {
+  id: number
+  token: string
+  endpoint: string
+}
+
+export async function getAgents(signal?: AbortSignal): Promise<Agents> {
+  return (await get('/api/agents', signal)).json()
+}
+
+export async function addAgent(name: string): Promise<AgentConnection> {
+  return (await ask(`/api/agents?${new URLSearchParams({ name })}`, { method: 'POST' })).json()
+}
+
+export async function renewAgentToken(id: number): Promise<AgentConnection> {
+  return (await ask(`/api/agents/${id}/token`, { method: 'POST' })).json()
+}
+
+export async function changeAgent(id: number, what: 'pause' | 'resume' | 'rename' | 'remove' | 'tool', query: Record<string, string> = {}): Promise<void> {
+  await ask(`/api/agents/${id}/${what}?${new URLSearchParams(query)}`, { method: 'POST' })
+}
+
+export async function pauseAgents(paused: boolean): Promise<void> {
+  await ask(`/api/agents/all?paused=${paused ? '1' : '0'}`, { method: 'POST' })
+}
+
+export async function answerAgent(id: number, allow: boolean): Promise<void> {
+  await ask(`/api/agents/asked/${id}?allow=${allow ? '1' : '0'}`, { method: 'POST' })
+}
+
+export interface Extensions {
+  extensions: { name: string; type: string; path: string; found: boolean; loads: boolean }[]
+  scripts: { name: string; kind: string; runs: boolean; desktopOnly: boolean; source: string }[]
+}
+
+export async function getExtensions(signal?: AbortSignal): Promise<Extensions> {
+  return (await get('/api/extensions', signal)).json()
+}

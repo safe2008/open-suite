@@ -2,6 +2,7 @@ package opensuite.web;
 
 import opensuite.core.Json;
 import opensuite.core.NetworkConfig;
+import opensuite.mcp.McpService;
 import opensuite.core.ProjectOptions;
 import opensuite.core.Settings;
 import opensuite.oast.Collaborator;
@@ -76,7 +77,10 @@ final class SettingsApi {
             new Group("Collaborator", "An outside service that records who looks up the addresses it gives. The scanner uses it too. A change is followed when the Collaborator is next started.", List.of(
                     choice(COLLABORATOR_MODE, "Server", List.of("default", "private", "none"), List.of("The default public server", "A private server", "Don't use Collaborator")),
                     text(Collaborator.SERVER_KEY, Kind.TEXT, "Private server", SettingsApi::server),
-                    text(Collaborator.TOKEN_KEY, Kind.SECRET, "Auth token (optional)", v -> v))));
+                    text(Collaborator.TOKEN_KEY, Kind.SECRET, "Auth token (optional)", v -> v))),
+            new Group("Agents", "The server that agents connect to, on this computer only.", List.of(
+                    on(McpService.RUN, true, "Run the MCP server while there is an agent"),
+                    number(McpService.PORT, String.valueOf(McpService.DEFAULT_PORT), "MCP server port", 1, 65_535))));
 
     private static Setting proxy(ProxyOption o, String label) { return on(o.key, o.initially, label); }
 

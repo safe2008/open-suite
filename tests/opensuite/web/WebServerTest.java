@@ -113,6 +113,7 @@ public final class WebServerTest {
         proxyRules();
         lookingInto();
         settings();
+        agents();
         frame();
         options();
     }
@@ -791,6 +792,91 @@ public final class WebServerTest {
                 Expect.equal(post(server, key, "/api/settings?key=" + bad[0], bad[1]).status(), 400, bad[0]);
             Expect.equal(post(server, key, "/api/settings?key=web.key", "x").status(), 404, "only those listed");
         }));
+    }
+
+    /** Call a tool as an agent does; gives what the server said. */
+    private static String call(String endpoint, String token, String tool, String arguments) {
+        try (var client = java.net.http.HttpClient.newHttpClient()) {
+            return client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(endpoint)).timeout(java.time.Duration.ofSeconds(20))
+                    .header("Content-Type", "application/json").header("Accept", "application/json, text/event-stream").header("Authorization", "Bearer " + token)
+                    .POST(java.net.http.HttpRequest.BodyPublishers.ofString("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"" + tool + "\",\"arguments\":" + arguments + "}}"))
+                    .build(), java.net.http.HttpResponse.BodyHandlers.ofString()).body();
+        } catch (Exception e) { throw new RuntimeException(e); }
+    }
+
+    /** Have the agent call a tool, answer the question it leads to, and give what the agent was told. */
+    private static String answered(WebServer server, String key, JsonValue made, String tool, String arguments, String allow) throws Exception {
+        var said = java.util.concurrent.CompletableFuture.supplyAsync(() -> call(made.get("endpoint").asString(), made.get("token").asString(), tool, arguments));
+        long id = 0;
+        for (int i = 0; id == 0 && i < 500; i++) {
+            var asked = JsonValue.parse(ask(server.port(), "GET", "/api/agents", key).body()).get("asked").asArray();
+            if (!asked.isEmpty()) id = asked.get(0).get("id").asLong(); else Thread.sleep(10);
+        }
+        Expect.isTrue(id > 0, "the page is asked about " + tool);
+        Expect.equal(post(server, key, "/api/agents/asked/" + id + "?allow=" + allow, "").status(), 200, "answered");
+        String result = said.get(20, java.util.concurrent.TimeUnit.SECONDS);
+        Expect.equal(post(server, key, "/api/agents/asked/" + id + "?allow=1", "").status(), 409, "once only");
+        return result;
+    }
+
+    private void agents() {
+        Harness.test("an agent's changes wait for the page's answer, and reach the tools", () -> serving(null, folder(), (session, server) -> {
+            String key = key(server);
+            session.context().settings().set("mcp.port", String.valueOf(freePort()));
+            Expect.equal(ask(server.port(), "GET", "/api/agents").status(), 401, "not without the key");
+            JsonValue made = JsonValue.parse(post(server, key, "/api/agents?name=Helper", "").body());
+            String agent = "/api/agents/" + made.get("id").asLong(), token = made.get("token").asString();
+            String listed = ask(server.port(), "GET", "/api/agents", key).body();
+            Expect.isTrue(listed.contains("\"Helper\"") && listed.contains("\"Running\"") && !listed.contains(token), "listed, served, and its token not repeated: " + listed.substring(0, 200));
+
+            String on = "{\"intercepting\":true}";
+            Expect.isTrue(answered(server, key, made, "set_proxy_intercept_state", on, "0").contains("denied") && !session.proxy().interceptingEnabled, "denied, nothing changes");
+            Expect.isTrue(answered(server, key, made, "set_proxy_intercept_state", on, "1").contains("intercepting") && session.proxy().interceptingEnabled, "allowed, it does");
+            String draft = "{\"content\":\"GET /draft HTTP/1.1\\r\\nHost: shop.test\\r\\n\\r\\n\",\"targetHostname\":\"shop.test\",\"targetPort\":80,\"usesHttps\":false}";
+            Expect.isTrue(answered(server, key, made, "create_repeater_tab", draft, "1").contains("queued"), "a draft");
+            Expect.isTrue(session.repeater().tabs().stream().anyMatch(t -> new String(t.request(), java.nio.charset.StandardCharsets.ISO_8859_1).startsWith("GET /draft ")), "is a tab in Repeater");
+            Expect.isTrue(answered(server, key, made, "send_to_intruder", draft, "1").contains("cannot be opened in Intruder"), "and one with nowhere to go is not called done");
+
+            String endpoint = made.get("endpoint").asString();
+            Expect.equal(post(server, key, agent + "/tool?tool=get_scanner_issues&allowed=0", "").status(), 200, "a tool off");
+            Expect.isTrue(call(endpoint, token, "get_scanner_issues", "{}").contains("switched off"), "is refused");
+            Expect.equal(post(server, key, agent + "/tool?tool=nonsense&allowed=1", "").status(), 400, "no such tool");
+            post(server, key, agent + "/pause", "");
+            Expect.isTrue(session.context().mcp().agents().refused(session.context().mcp().agents().all().get(0)), "paused");
+            post(server, key, agent + "/resume", "");
+            Expect.equal(post(server, key, agent + "/remove", "").status(), 200, "removed");
+            Expect.equal(post(server, key, agent + "/pause", "").status(), 409, "gone");
+            Expect.isTrue(!session.context().mcp().running(), "with no agent the server stops");
+        }));
+
+        Harness.test("an agent that gets no answer is refused, also when Open Suite closes", () -> {
+            var ctx = new opensuite.core.SuiteContext();
+            AgentsApi impatient = new AgentsApi(ctx.mcp(), 50, () -> { });
+            Expect.isTrue(!impatient.ask("a", "set_proxy_intercept_state", ""), "time is up");
+            Expect.isTrue(impatient.json().contains("\"asked\":[]"), "and it no longer asks");
+            impatient.close();
+            AgentsApi patient = new AgentsApi(ctx.mcp(), 60_000, () -> { });
+            var waiting = java.util.concurrent.CompletableFuture.supplyAsync(() -> patient.ask("a", "set_proxy_intercept_state", ""));
+            for (int i = 0; patient.json().contains("\"asked\":[]") && i < 500; i++) pause();
+            patient.close();
+            try { Expect.isTrue(!waiting.get(5, java.util.concurrent.TimeUnit.SECONDS), "closed"); }
+            catch (Exception e) { throw new RuntimeException(e); }
+            Expect.isTrue(!patient.ask("a", "set_proxy_intercept_state", ""), "nor asked after");
+        });
+
+        Harness.test("the desktop's extensions are listed without loading them", () -> {
+            Path home = folder();
+            try { Files.writeString(home.resolve("extensions.tsv"), "Java\t/nowhere/helper.jar\ttrue\n"); }
+            catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+            serving(null, home, (session, server) -> {
+                JsonValue x = JsonValue.parse(ask(server.port(), "GET", "/api/extensions", key(server)).body()).get("extensions").asArray().get(0);
+                Expect.equal(x.get("name").asString() + x.get("found").asBoolean() + x.get("loads").asBoolean(), "helper.jarfalsetrue", "as the desktop left it");
+            });
+        });
+    }
+
+    private static void pause() {
+        try { Thread.sleep(10); } catch (InterruptedException e) { throw new RuntimeException(e); }
     }
 
     private void lookingInto() {

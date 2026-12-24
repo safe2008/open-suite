@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { getIntercept, getRepeater, getStatus, newRepeaterTab, repeatOrganizerItem, type Intercept, type Repeater, type Status } from './api'
+import { AgentRequests, AgentsPage, NO_AGENTS } from './AgentsPage'
+import { DiscoverPage } from './DiscoverPage'
+import { ExtensionsPage } from './ExtensionsPage'
+import { getAgents } from './api'
 import { CollaboratorPage } from './CollaboratorPage'
 import { LocatorPage } from './LocatorPage'
 import { SettingsPage } from './SettingsPage'
@@ -28,7 +32,7 @@ import { TOOLS, usePlace, viewOf, viewsOf } from './tools'
 const NOTHING_HELD: Intercept = { enabled: false, requests: true, responses: false, held: [] }
 const NO_TABS: Repeater = { tabs: [], webSocketTabs: 0, groups: [] }
 /** What has a page. Everything else says that it has none yet. */
-const BUILT: readonly string[] = ['Settings', 'Dashboard', 'Collaborator', 'Sequencer', 'Locator', 'Intruder', 'Decoder', 'Comparer', 'Repeater', 'Logger', 'Organizer', 'Intercept', 'HTTP history', 'WebSockets history', 'Match and replace', 'Proxy settings', 'Site map', 'Scope']
+const BUILT: readonly string[] = ['Settings', 'Agents', 'Extensions', 'Discover', 'Dashboard', 'Collaborator', 'Sequencer', 'Locator', 'Intruder', 'Decoder', 'Comparer', 'Repeater', 'Logger', 'Organizer', 'Intercept', 'HTTP history', 'WebSockets history', 'Match and replace', 'Proxy settings', 'Site map', 'Scope']
 
 export function App() {
   const [place, go] = usePlace()
@@ -38,6 +42,7 @@ export function App() {
   const live = useLive()
   const status = useStatus(live.connection)
   // Asked for on every page, so a held request is never out of sight.
+  const agents = useLiveData(live, 'agents', getAgents, NO_AGENTS)
   const { data: intercept, problem } = useLiveData(live, 'intercept', getIntercept, NOTHING_HELD)
   const { data: repeater } = useLiveData(live, 'repeater', getRepeater, NO_TABS)
   const bar = useMemo(() => menus(go, theme, setTheme), [go, theme, setTheme])
@@ -104,6 +109,7 @@ export function App() {
           {failure}
         </p>
       )}
+      <AgentRequests asked={agents.data.asked} />
       <Page shown={place.tool === 'Dashboard'}>
         <DashboardPage live={live} onRepeat={repeat} />
       </Page>
@@ -127,6 +133,15 @@ export function App() {
       </Page>
       <Page shown={place.tool === 'Intruder'}>
         <IntruderPage live={live} />
+      </Page>
+      <Page shown={place.tool === 'Agents'}>
+        <AgentsPage agents={agents.data} problem={agents.problem} />
+      </Page>
+      <Page shown={place.tool === 'Extensions'}>
+        <ExtensionsPage live={live} />
+      </Page>
+      <Page shown={place.tool === 'Discover'}>
+        <DiscoverPage onOpen={go} />
       </Page>
       <Page shown={place.tool === 'Settings'}>
         <SettingsPage live={live} />

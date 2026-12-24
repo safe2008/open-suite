@@ -2,8 +2,8 @@ import type { Item, Menu } from './MenuBar'
 import type { Theme } from './theme'
 import { TOOLS, type Go } from './tools'
 
-const PROJECT = 'https://github.com/open-web-security/open-suite'
-const DOCS = 'https://open-web-security.github.io/open-suite/docs/'
+export const PROJECT = 'https://github.com/open-web-security/open-suite'
+export const DOCS = 'https://open-web-security.github.io/open-suite/docs/'
 
 /** Items that are in the desktop's menus and not in the Web App yet. */
 const later = (...labels: string[]): Item[] => labels.map((label) => ({ label }))

@@ -222,10 +222,9 @@ test("the frame is the desktop's: menus, tabs, themes and the status bar", async
   ])
   await expect(page.getByText(/^Memory: [\d.]+[MG]B of [\d.]+GB/)).toBeVisible()
 
-  await tool(page, 'Agents').click()
-  await expect(page.getByText('This is not in the Web App yet.')).toBeVisible()
+  await tool(page, 'Discover').click()
   await page.reload()
-  await expect(page.getByRole('heading', { name: 'Agents' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Getting started' })).toBeVisible()
   await page.getByRole('button', { name: 'All issues' }).click()
   await expect(page.getByRole('region', { name: 'All issues' })).toContainText('No issues were found.')
 
@@ -623,4 +622,46 @@ test('a setting changes what the proxy does', async ({ page }) => {
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-settings.png') })
   await box.click()
   await expect(box).not.toBeChecked()
+})
+
+test('an agent is connected, asks, and is answered', async ({ page }) => {
+  const { link } = await start()
+  await page.goto(link)
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByLabel('MCP server port').fill(String(await freePort()))
+  await page.keyboard.press('Enter')
+  await tool(page, 'Agents').click()
+  await page.getByRole('button', { name: 'Connect MCP agent' }).click()
+  const { mcpServers } = JSON.parse((await page.getByRole('region', { name: 'How to connect it' }).locator('pre').textContent())!)
+  const { url, headers } = mcpServers['open-suite']
+  const call = async (name: string, args: object) =>
+    (
+      await fetch(url, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+      })
+    ).text()
+
+  await tool(page, 'Decoder').click()
+  const denied = call('set_proxy_intercept_state', { intercepting: true })
+  const request = page.getByRole('alertdialog')
+  await expect(request).toContainText('asks to use set_proxy_intercept_state')
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-asked.png') })
+  await request.getByRole('button', { name: 'Deny' }).click()
+  expect(await denied).toContain('denied')
+  await expect(request).toBeHidden()
+  const allowed = call('set_proxy_intercept_state', { intercepting: true })
+  await request.getByRole('button', { name: 'Allow' }).click()
+  expect(await allowed).not.toContain('denied')
+
+  await tool(page, 'Agents').click()
+  await expect(page.getByRole('row', { name: /set_proxy_intercept_state Denied/ })).toBeVisible()
+  await expect(page.getByRole('row', { name: /set_proxy_intercept_state Done/ })).toBeVisible()
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace('.png', '-agents.png') })
+  await page.getByRole('button', { name: 'Delete agent' }).click()
+  await page.getByRole('button', { name: /^Delete Agent/ }).click()
+  await expect(page.getByText('Let AI tools on this computer')).toBeVisible()
+  await tool(page, 'Extensions').click()
+  await expect(page.getByRole('region', { name: 'Extensions' })).toContainText('No extensions were added.')
 })

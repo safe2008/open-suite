@@ -74,6 +74,11 @@ import java.util.regex.Pattern;
  *                                      POST /api/decoder/smart names the decodes the data in the body needs
  * POST /api/compare                    the differences of two pieces of data
  * POST /api/issue?key=&amp;false=        mark an issue as a false positive, or as real again
+ * GET /api/agents                      the agents, the tools they may use and what they ask to be allowed
+ * POST /api/agents?name=               make one; gives its token this once. /{id}/{pause|resume|rename|remove|token|tool}
+ * POST /api/agents/all?paused=         pause all, or let them run
+ * POST /api/agents/asked/{id}?allow=   answer what one asks
+ * GET /api/extensions                  the extensions and scripts the desktop keeps
  * GET /api/settings                    the settings the tools here follow; POST /api/settings?key= has the new value in the body
  * GET /api/collaborator                its state and what it was told; /{id}/{request|response} is one side of an interaction
  * POST /api/collaborator/{what}        start, stop, poll or clear it, or make an address
@@ -103,6 +108,8 @@ public final class WebServer implements AutoCloseable {
     private static final Pattern RELEASE = Pattern.compile("/api/intercept/(\\d{1,18}|all)/(forward|drop)");
     private static final Pattern NODE = Pattern.compile("/api/sitemap/(\\d{1,18})/(items|issues|scope)");
     private static final Pattern KEPT = Pattern.compile("/api/organizer/(\\d{1,18})/([a-z]+)");
+    private static final Pattern AGENT = Pattern.compile("/api/agents/(\\d{1,9})/([a-z]+)");
+    private static final Pattern ASKED = Pattern.compile("/api/agents/asked/(\\d{1,18})");
     private static final Pattern INTERACTION = Pattern.compile("/api/collaborator/(\\d{1,18})/(request|response)");
     private static final Pattern COLLABORATE = Pattern.compile("/api/collaborator/([a-z]+)");
     private static final Pattern LISTENER = Pattern.compile("/api/proxy/listeners/(\\d{1,5})/([a-z]+)");
@@ -134,6 +141,8 @@ public final class WebServer implements AutoCloseable {
     private final AttacksApi attacks;
     private final ProxyApi proxy;
     private final SettingsApi settings;
+    private final AgentsApi agents;
+    private static final long AGENT_WAITS_MILLIS = 120_000;
     private final CollaboratorApi collaborator;
     private final Changes changes = new Changes();
     private final SuiteContext.ScopeListener scopeChanged = () -> { changes.changed(Topic.SCOPE); changes.changed(Topic.SITEMAP); };
@@ -164,6 +173,7 @@ public final class WebServer implements AutoCloseable {
         session.siteMap().onChange(() -> changes.changed(Topic.SITEMAP));
         session.context().addScopeListener(scopeChanged);
         this.tasks = new TasksApi(session);
+        this.agents = new AgentsApi(session.context().mcp(), AGENT_WAITS_MILLIS, () -> changes.changed(Topic.AGENTS));
         this.settings = new SettingsApi(session.context().settings(), session::applySettings);
         session.context().settings().addListener(settingChanged);
         this.collaborator = new CollaboratorApi(session.context().collaborator(), () -> changes.changed(Topic.COLLABORATOR));
@@ -195,6 +205,7 @@ public final class WebServer implements AutoCloseable {
         session.context().removeScopeListener(scopeChanged);
         session.context().removeTaskListener(taskChanged);
         attacks.close();
+        agents.close();
         session.context().settings().removeListener(settingChanged);
         session.context().collaborator().stop();
         session.context().wsStore().removeListener(messageSeen);
@@ -260,6 +271,24 @@ public final class WebServer implements AutoCloseable {
             default -> null;
         };
         if (answer != null) { send(ex, 200, JSON, bytes(answer)); return; }
+        if (path.equals("/api/agents")) { send(ex, 200, JSON, bytes(agents.add(query.getOrDefault("name", "")))); return; }
+        if (path.equals("/api/agents/all")) {
+            agents.pauseAll(flag(query, "paused"));
+            send(ex, 200, JSON, bytes("{}"));
+            return;
+        }
+        Matcher question = ASKED.matcher(path), agent = AGENT.matcher(path);
+        if (question.matches()) {
+            if (agents.answer(Long.parseLong(question.group(1)), flag(query, "allow"))) send(ex, 200, JSON, bytes("{}"));
+            else error(ex, 409, "This was answered already, or its time was up.");
+            return;
+        }
+        if (agent.matches()) {
+            String done = agents.change(Integer.parseInt(agent.group(1)), agent.group(2), query);
+            if (done == null) error(ex, 409, "This agent was removed.");
+            else send(ex, 200, JSON, bytes(done));
+            return;
+        }
         if (path.equals("/api/settings")) {
             if (settings.set(query.getOrDefault("key", ""), new String(edited(ex), StandardCharsets.UTF_8))) send(ex, 200, JSON, bytes("{}"));
             else error(ex, 404, "There is no such setting here.");
@@ -502,6 +531,8 @@ public final class WebServer implements AutoCloseable {
                 Map<String, String> query = query(ex);
                 send(ex, 200, JSON, bytes(target.tree(query.getOrDefault("open", ""), flag(query, "inScope"))));
             }
+            case "/api/agents" -> send(ex, 200, JSON, bytes(agents.json()));
+            case "/api/extensions" -> send(ex, 200, JSON, bytes(ExtensionsApi.json(session.home(), session.context().settings())));
             case "/api/settings" -> send(ex, 200, JSON, bytes(settings.json()));
             case "/api/collaborator" -> send(ex, 200, JSON, bytes(collaborator.json()));
             case "/api/locate" -> send(ex, 200, JSON, bytes(HistoryApi.locate(session.context(), query(ex))));

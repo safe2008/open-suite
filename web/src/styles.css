@@ -317,3 +317,17 @@ mark { background: color-mix(in srgb, var(--warn) 35%, transparent); }
 .addresses { margin: 0; padding: 8px 14px; list-style: none; border-bottom: 1px solid var(--line); }
 .addresses li { padding: 2px 0; }
 .setting { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 3px 0; }
+.page > main.agents { grid-template-columns: 260px minmax(0, 1fr); }
+.agents > ul { margin: 0; padding: 10px; overflow: auto; list-style: none; border-right: 1px solid var(--line); }
+.agents > ul li { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.agents > ul button { flex: 1; text-align: left; }
+.agents .details { overflow: auto; padding: 6px 18px 24px; }
+.agents h2 { margin: 18px 0 6px; font-size: 15px; color: var(--strong); }
+.allowed { margin: 0; padding: 0; columns: 2; list-style: none; }
+.allowed li { break-inside: avoid; padding: 2px 0; }
+.configuration { margin: 8px 0; padding: 10px 12px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; font-family: var(--mono); }
+.asked { padding: 10px 14px; border-bottom: 1px solid var(--line); border-left: 4px solid var(--warn, #d9902f); }
+.asked p { margin: 0 0 8px; }
+.asked pre { max-height: 200px; margin: 0 0 8px; padding: 8px 10px; overflow: auto; border: 1px solid var(--line); font-family: var(--mono); }
+.steps li { margin-bottom: 10px; }
+.steps p { margin: 2px 0 6px; }

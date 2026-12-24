@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react'
 import { askCollaborator, getCollaborator, getInteraction, type Collaborator } from './api'
+import { Copy } from './Copy'
 import { useAction, useLiveData, type Live } from './live'
 import { MessageView } from './MessageView'
 
@@ -91,15 +92,6 @@ export function CollaboratorPage({ live }: { live: Live }) {
         {open && <Sides key={open.id} id={open.id} />}
       </main>
     </>
-  )
-}
-
-function Copy({ text }: { text: string }) {
-  const [done, setDone] = useState(false)
-  return (
-    <button type="button" onClick={() => void navigator.clipboard.writeText(text).then(() => setDone(true), () => setDone(false))}>
-      {done ? 'Copied' : 'Copy'}
-    </button>
   )
 }
 

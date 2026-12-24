@@ -1,5 +1,8 @@
 package opensuite.web;
 
+import opensuite.core.HttpMode;
+import opensuite.core.HttpMessage;
+import opensuite.core.HttpService;
 import opensuite.core.PrivateFiles;
 import opensuite.core.ProjectOptions;
 import opensuite.core.Debug;
@@ -34,6 +37,7 @@ public final class WebSession implements AutoCloseable {
     private static final int AUTOSAVE_SECONDS = 30;
 
     private final SuiteContext ctx = new SuiteContext();
+    private final Path home;
     private final ProxyServer proxy;
     private final Interceptor interceptor;
     private final RepeaterSession repeater;
@@ -54,6 +58,7 @@ public final class WebSession implements AutoCloseable {
      * @param proxyPort the port the proxy listens on; the next free one is taken when it is in use
      */
     public WebSession(Path home, File project, int proxyPort) throws Exception {
+        this.home = home;
         PrivateFiles.ensureDirectory(home);
         boolean ready = false;
         try {
@@ -63,6 +68,19 @@ public final class WebSession implements AutoCloseable {
             ctx.addScopeListener(this::applySettings);
             interceptor = new Interceptor(proxy, ctx.settings());
             repeater = new RepeaterSession(ctx);
+            // What an agent asks of these tools reaches them as it does in the desktop's windows.
+            ctx.setInterceptSwitch(on -> { interceptor.hold(on); return on; });
+            ctx.registerSink("repeater", new SuiteContext.MessageSink() {
+                @Override public void receive(HttpService service, HttpMessage request, HttpMessage response, String caption) {
+                    receive(service, request, response, caption, null);
+                }
+
+                @Override public void receive(HttpService service, HttpMessage request, HttpMessage response, String caption, HttpMode mode) {
+                    long id = repeater.add(service, request.raw());
+                    // The version is chosen when it is sent, so the name says which was meant.
+                    if (caption != null) repeater.rename(id, mode == HttpMode.HTTP_2 ? caption + " (HTTP/2)" : caption);
+                }
+            });
             proxy.listeners().get(0).port = proxyPort;
             proxy.startAll();
             ctx.setProxyPort(proxyPort());
@@ -95,6 +113,9 @@ public final class WebSession implements AutoCloseable {
     public SuiteContext context() { return ctx; }
 
     public ProxyServer proxy() { return proxy; }
+
+    /** Where Open Suite keeps what is not the project's. */
+    Path home() { return home; }
 
     /** The messages held for the user, and whether any are. */
     Interceptor interceptor() { return interceptor; }
